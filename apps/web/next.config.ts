@@ -1,7 +1,7 @@
 import type { NextConfig } from 'next';
 
 const nextConfig: NextConfig = {
-  transpilePackages: ['@swiftroute/core'],
+  transpilePackages: ['@swiftroute/core', '@swiftroute/client'],
   async headers() {
     return [
       {

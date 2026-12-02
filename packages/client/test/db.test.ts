@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { parseEwkbPoint, routeToRow, rowToRoute, stopPatchToRpc, stopToRow } from '../lib/db';
-import { optimizeRequest } from '../lib/server/schemas';
+import { parseEwkbPoint, routeToRow, rowToRoute, stopPatchToRpc, stopToRow } from '../src/db';
+
 import { applyGeocode, createRoute, MockGeocoder, parseAddressLine, stopFromAddress } from '@swiftroute/core';
 
 function ewkb(lng: number, lat: number) {
@@ -36,12 +36,3 @@ describe('databasemapping', () => {
   });
 });
 
-describe('invoervalidatie', () => {
-  it('weigert te grote of ongeldige routes', () => {
-    const route = createRoute({ userId: 'u' });
-    expect(optimizeRequest.safeParse({ route }).success).toBe(true);
-    expect(optimizeRequest.safeParse({ route: { ...route, mode: 'teleport' } }).success).toBe(false);
-    const stop = stopFromAddress(route.id, parseAddressLine('Damrak 1, Amsterdam'), 1);
-    expect(optimizeRequest.safeParse({ route: { ...route, stops: Array(251).fill(stop) } }).success).toBe(false);
-  });
-});

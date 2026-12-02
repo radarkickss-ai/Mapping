@@ -1,201 +1,27 @@
 'use client';
-import {
-  addStop, applyGeocode, changeStopStatus, createRoute, DEFAULT_SETTINGS, moveStop, OfflineQueue, removeStop, stopFromAddress, updateStop,
-  type DeliveryStatus, type KeyValueStore, type ParsedAddress, type ProofOfDelivery, type Route, type RouteEvent, type Stop, type UserSettings,
-} from '@swiftroute/core';
-import { create } from 'zustand';
-import { createJSONStorage, persist } from 'zustand/middleware';
-import { api, geocodeAll } from './api';
-import { makeSender } from './sync';
+import { createAppStore } from '@swiftroute/client';
+import type { KeyValueStore } from '@swiftroute/core';
+import { api } from './api';
+import { supabase } from './supabase';
 
-/** localStorage als KeyValueStore voor de offline-wachtrij. */
 const localKv: KeyValueStore = {
   getItem: async (k) => (typeof localStorage === 'undefined' ? null : localStorage.getItem(k)),
-  setItem: async (k, v) => localStorage.setItem(k, v),
+  setItem: async (k, v) => {
+    try {
+      localStorage.setItem(k, v);
+    } catch {
+      console.warn('Lokale opslag vol; oudste gegevens blijven op de server bewaard.');
+    }
+  },
   removeItem: async (k) => localStorage.removeItem(k),
 };
-export const offlineQueue = new OfflineQueue(localKv, 'swiftroute.web.queue');
 
-export interface AppState {
-  userId: string;
-  routes: Route[];
-  events: RouteEvent[];
-  settings: UserSettings;
-  activeRouteId?: string;
-  pendingSync: number;
-  lastSyncError?: string;
-  busy?: string;
-
-  setUser(userId: string): void;
-  setRoutes(routes: Route[]): void;
-  upsertRouteLocal(route: Route): void;
-  newRoute(input?: Partial<Pick<Route, 'name' | 'mode' | 'start' | 'end' | 'startTime'>>): Route;
-  deleteRoute(id: string): void;
-  setActive(id?: string): void;
-  importAddresses(routeId: string, addresses: ParsedAddress[], onProgress?: (d: number, t: number) => void): Promise<{ failed: number; mock: boolean }>;
-  addStopToRoute(routeId: string, a: ParsedAddress): Promise<void>;
-  editStop(routeId: string, stopId: string, patch: Partial<Stop>): void;
-  regeocodeStop(routeId: string, stopId: string, a: ParsedAddress): Promise<void>;
-  deleteStop(routeId: string, stopId: string): void;
-  reorderStop(routeId: string, stopId: string, newSeq: number): void;
-  setRouteMode(routeId: string, mode: Route['mode']): void;
-  optimize(routeId: string, mode?: Route['mode']): Promise<void>;
-  reoptimize(routeId: string, origin?: { lat: number; lng: number }): Promise<void>;
-  setStatus(routeId: string, stopId: string, status: DeliveryStatus, proof?: Omit<ProofOfDelivery, 'capturedAt'>): Promise<void>;
-  updateSettings(patch: Partial<UserSettings>): void;
-  flush(): Promise<void>;
-}
-
-function persistRoute(route: Route) {
-  void offlineQueue.enqueue({ type: 'route.upsert', entityId: route.id, payload: { route } as unknown as Record<string, unknown> });
-}
-
-export const useStore = create<AppState>()(
-  persist(
-    (set, get) => {
-      const getRoute = (id: string) => {
-        const r = get().routes.find((x) => x.id === id);
-        if (!r) throw new Error('Route niet gevonden');
-        return r;
-      };
-      const save = (route: Route, sync = true) => {
-        get().upsertRouteLocal(route);
-        if (sync) {
-          persistRoute(route);
-          void get().flush();
-        }
-      };
-      return {
-        userId: 'local-user',
-        routes: [],
-        events: [],
-        settings: DEFAULT_SETTINGS,
-        pendingSync: 0,
-
-        setUser: (userId) => set({ userId }),
-        setRoutes: (routes) => set({ routes }),
-        upsertRouteLocal: (route) => set((s) => ({ routes: s.routes.some((r) => r.id === route.id) ? s.routes.map((r) => (r.id === route.id ? route : r)) : [route, ...s.routes] })),
-
-        newRoute: (input = {}) => {
-          const route = createRoute({ userId: get().userId, settings: get().settings, ...input });
-          save(route);
-          set({ activeRouteId: route.id });
-          return route;
-        },
-        deleteRoute: (id) => {
-          set((s) => ({ routes: s.routes.filter((r) => r.id !== id), activeRouteId: s.activeRouteId === id ? undefined : s.activeRouteId }));
-          void offlineQueue.enqueue({ type: 'route.delete', entityId: id, payload: {} }).then(() => get().flush());
-        },
-        setActive: (id) => set({ activeRouteId: id }),
-
-        importAddresses: async (routeId, addresses, onProgress) => {
-          set({ busy: 'Adressen geocoderen…' });
-          try {
-            const route = getRoute(routeId);
-            const startSeq = Math.max(0, ...route.stops.map((s) => s.sequence));
-            const { results, mock } = await geocodeAll(addresses, onProgress);
-            const stops = addresses.map((a, i) =>
-              applyGeocode(stopFromAddress(routeId, a, startSeq + i + 1, get().settings.defaultServiceTimeSec), results[i]),
-            );
-            save({ ...route, stops: [...route.stops, ...stops], status: 'draft', metrics: undefined, comparison: undefined, geometry: undefined, version: route.version + 1, updatedAt: new Date().toISOString() });
-            return { failed: results.filter((r) => r.status === 'failed').length, mock };
-          } finally {
-            set({ busy: undefined });
-          }
-        },
-        addStopToRoute: async (routeId, a) => {
-          const { route, stop } = addStop(getRoute(routeId), a, get().settings.defaultServiceTimeSec);
-          const { results } = await geocodeAll([a]);
-          const geocoded = applyGeocode(stop, results[0]);
-          save({ ...route, stops: route.stops.map((s) => (s.id === stop.id ? geocoded : s)) });
-          // In een lopende route direct herberekenen zodat de nieuwe levering wordt ingepland.
-          if (['active', 'optimized'].includes(route.status) && geocoded.geocodeStatus !== 'failed') await get().reoptimize(routeId);
-        },
-        editStop: (routeId, stopId, patch) => save(updateStop(getRoute(routeId), stopId, patch)),
-        regeocodeStop: async (routeId, stopId, a) => {
-          const { results } = await geocodeAll([a]);
-          const route = getRoute(routeId);
-          const stop = route.stops.find((s) => s.id === stopId)!;
-          const fresh = { ...stopFromAddress(routeId, a, stop.sequence), id: stop.id, originalSequence: stop.originalSequence, status: stop.status, version: stop.version };
-          save({ ...route, stops: route.stops.map((s) => (s.id === stopId ? applyGeocode(fresh, results[0]) : s)) });
-        },
-        deleteStop: (routeId, stopId) => save(removeStop(getRoute(routeId), stopId)),
-        reorderStop: (routeId, stopId, newSeq) => save(moveStop(getRoute(routeId), stopId, newSeq, false)),
-        setRouteMode: (routeId, mode) => save({ ...getRoute(routeId), mode, updatedAt: new Date().toISOString() }),
-
-        optimize: async (routeId, mode) => {
-          set({ busy: 'Route optimaliseren…' });
-          try {
-            const route = { ...getRoute(routeId), ...(mode ? { mode } : {}) };
-            const res = await api.optimize(route, { departure: route.startTime });
-            save(res.route);
-          } finally {
-            set({ busy: undefined });
-          }
-        },
-        reoptimize: async (routeId, origin) => {
-          set({ busy: 'Resterende route herberekenen…' });
-          try {
-            const res = await api.optimize(getRoute(routeId), { reoptimize: true, origin, departure: new Date().toISOString() });
-            save(res.route);
-          } finally {
-            set({ busy: undefined });
-          }
-        },
-
-        setStatus: async (routeId, stopId, status, proof) => {
-          const res = changeStopStatus(getRoute(routeId), stopId, status, { proof, autoAdvance: get().settings.autoAdvance });
-          // Statuswijzigingen gaan als kleine, conflictbestendige updates door de wachtrij.
-          const changed = res.route.stops.filter((s) => {
-            const before = getRoute(routeId).stops.find((b) => b.id === s.id);
-            return before && (before.status !== s.status || before.sequence !== s.sequence || before.proof !== s.proof);
-          });
-          get().upsertRouteLocal(res.route);
-          set((s) => ({ events: [...res.events, ...s.events].slice(0, 2000) }));
-          for (const s of changed)
-            await offlineQueue.enqueue({
-              type: 'stop.update',
-              entityId: s.id,
-              baseVersion: s.serverVersion,
-              payload: { status: s.status, completedAt: s.completedAt, attempts: s.attempts, proof: s.proof, sequence: s.sequence, updatedAt: s.updatedAt },
-            });
-          for (const e of res.events) await offlineQueue.enqueue({ type: 'event.insert', entityId: e.id, payload: e as unknown as Record<string, unknown> });
-          await offlineQueue.enqueue({ type: 'route.patch', entityId: routeId, payload: { status: res.route.status } });
-          void get().flush();
-          if (res.needsReoptimization && navigator.onLine) {
-            try {
-              await get().reoptimize(routeId);
-            } catch {
-              /* offline of serverfout: de bestaande volgorde blijft bruikbaar */
-            }
-          }
-        },
-
-        updateSettings: (patch) => set((s) => ({ settings: { ...s.settings, ...patch } })),
-
-        flush: async () => {
-          const sender = makeSender();
-          if (!sender) {
-            // Lokale modus: niets te synchroniseren, wachtrij leegmaken.
-            await offlineQueue.flush(async () => ({ ok: true }));
-            set({ pendingSync: 0 });
-            return;
-          }
-          if (typeof navigator !== 'undefined' && !navigator.onLine) {
-            set({ pendingSync: offlineQueue.size });
-            return;
-          }
-          const r = await offlineQueue.flush(sender.send, sender.resolve);
-          set({ pendingSync: r.remaining, lastSyncError: r.failed ? 'Synchronisatie mislukt; wordt automatisch opnieuw geprobeerd.' : undefined });
-        },
-      };
-    },
-    {
-      name: 'swiftroute.web.state',
-      storage: createJSONStorage(() => localStorage),
-      partialize: (s) => ({ routes: s.routes, settings: s.settings, activeRouteId: s.activeRouteId, events: s.events.slice(0, 500), userId: s.userId }),
-    },
-  ),
-);
+export const { useStore, offlineQueue } = createAppStore({
+  api,
+  storage: localKv,
+  getSupabase: supabase,
+  isOnline: () => typeof navigator === 'undefined' || navigator.onLine,
+  storageKey: 'swiftroute.web',
+});
 
 export const useRoute = (id?: string) => useStore((s) => s.routes.find((r) => r.id === (id ?? s.activeRouteId)));

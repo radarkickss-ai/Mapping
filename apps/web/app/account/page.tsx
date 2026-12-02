@@ -43,6 +43,7 @@ export default function AccountPage() {
     if (pending > 0 && !confirm(`${pending} wijziging(en) zijn nog niet gesynchroniseerd en gaan verloren. Toch uitloggen?`)) return;
     await supabase()?.auth.signOut();
     localStorage.removeItem('swiftroute.web.state');
+    useStore.getState().setRoutes([]);
     await offlineQueue.flush(async () => ({ ok: true }));
     router.replace('/login');
   };

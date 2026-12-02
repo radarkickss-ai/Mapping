@@ -1,0 +1,112 @@
+import { describe, expect, it } from 'vitest';
+import { batchGeocode, MemoryStore, MockGeocoder, MockRoutingProvider, parseAddressLine, planningPoints, planRoute, type Route } from '@swiftroute/core';
+import { createAppStore, type Api } from '../src';
+
+/** Nep-backend die dezelfde core-logica draait als de echte API-routes (mockproviders, in-process). */
+function fakeApi(): Api & { calls: string[] } {
+  const calls: string[] = [];
+  const geocoder = new MockGeocoder();
+  const routing = new MockRoutingProvider();
+  const api = {
+    calls,
+    config: async () => ({ geocoder: 'mock', routing: 'mock', mockGeocoder: true, mockRouting: true, trafficAware: false, orTools: false, assistantLlm: false, configError: null }),
+    geocode: async (addresses: any) => {
+      calls.push('geocode');
+      const { results, stats } = await batchGeocode(geocoder, addresses);
+      return { results, stats, provider: 'mock', mock: true };
+    },
+    geocodeAll: async (addresses: any) => {
+      calls.push('geocode');
+      const { results, stats } = await batchGeocode(geocoder, addresses);
+      return { results, stats, mock: true };
+    },
+    optimize: async (route: Route, options: any = {}) => {
+      calls.push(options.reoptimize ? 'reoptimize' : 'optimize');
+      const opts = { ...options, departure: options.departure ? new Date(options.departure) : undefined, timeLimitMs: 100 };
+      const matrix = await routing.matrix(planningPoints(route, opts).points);
+      const r = planRoute(route, matrix, opts);
+      return { route: r.route, plannedStopIds: r.plannedStopIds, elapsedMs: r.elapsedMs, matrixCached: false, solver: 'test' };
+    },
+    geometry: async () => ({ coordinates: [], distanceM: 0, durationSec: 0, mock: true }),
+    assistant: async () => ({ intent: 'help', answer: '', facts: {}, source: 'rules' }),
+  };
+  return api as unknown as Api & { calls: string[] };
+}
+
+const lines = Array.from({ length: 12 }, (_, i) => `Kerkstraat ${i + 1}, 1017 GB Amsterdam`);
+
+async function setup(online = true, backend: any = null) {
+  const api = fakeApi();
+  let isOnline = online;
+  const { useStore, offlineQueue } = createAppStore({ api, storage: new MemoryStore(), getSupabase: () => backend, isOnline: () => isOnline, storageKey: 't' });
+  const st = useStore.getState();
+  const route = st.newRoute({ name: 'Test', start: { label: 'Depot', lat: 52.37, lng: 4.9 }, startTime: '2026-12-02T07:00:00.000Z' });
+  await st.importAddresses(route.id, lines.map((l) => parseAddressLine(l)));
+  return { api, useStore, offlineQueue, routeId: route.id, setOnline: (v: boolean) => (isOnline = v) };
+}
+
+describe('app-store (gedeeld door web en iOS)', () => {
+  it('import → optimaliseren → afvinken → volgende bestemming', async () => {
+    const { useStore, routeId } = await setup();
+    await useStore.getState().optimize(routeId);
+    let route = useStore.getState().routes.find((r) => r.id === routeId)!;
+    expect(route.status).toBe('optimized');
+    expect(route.metrics?.stopCount).toBe(12);
+    const first = [...route.stops].sort((a, b) => a.sequence - b.sequence)[0];
+    await useStore.getState().setStatus(routeId, first.id, 'delivered', { note: 'bij buren' });
+    route = useStore.getState().routes.find((r) => r.id === routeId)!;
+    expect(route.stops.find((s) => s.id === first.id)).toMatchObject({ status: 'delivered', proof: { note: 'bij buren' } });
+    expect(route.stops.filter((s) => s.status === 'en_route')).toHaveLength(1);
+    expect(route.status).toBe('active');
+  });
+
+  it('niet-thuis buiten de volgorde triggert een herberekening van de resterende route', async () => {
+    const { useStore, routeId, api } = await setup();
+    await useStore.getState().optimize(routeId);
+    const ordered = [...useStore.getState().routes[0].stops].sort((a, b) => a.sequence - b.sequence);
+    await useStore.getState().setStatus(routeId, ordered[5].id, 'not_home');
+    expect(api.calls).toContain('reoptimize');
+    const route = useStore.getState().routes[0];
+    expect(route.stops.find((s) => s.id === ordered[5].id)!.status).toBe('not_home');
+  });
+
+  it('offline: afvinken werkt lokaal, geen herberekening, wijzigingen blijven in de wachtrij', async () => {
+    // Nep-Supabase die elke schrijfactie registreert; offline mag er niets verstuurd worden.
+    const writes: string[] = [];
+    const ok = { error: null, data: { ok: true } };
+    const chain: any = { upsert: async () => (writes.push('upsert'), ok), update: () => ({ eq: async () => (writes.push('update'), ok) }), delete: () => chain, eq: () => chain, not: async () => ok, then: (r: any) => r(ok) };
+    const sb = { from: () => chain, rpc: async () => (writes.push('rpc'), ok) };
+    const { useStore, routeId, api, setOnline, offlineQueue } = await setup(true, sb);
+    await useStore.getState().optimize(routeId);
+    await useStore.getState().flush();
+    setOnline(false);
+    const writesBefore = writes.length;
+    const ordered = [...useStore.getState().routes[0].stops].sort((a, b) => a.sequence - b.sequence);
+    const before = api.calls.length;
+    await useStore.getState().setStatus(routeId, ordered[4].id, 'refused');
+    expect(api.calls.length).toBe(before);
+    expect(useStore.getState().routes[0].stops.find((s) => s.id === ordered[4].id)!.status).toBe('refused');
+    expect(useStore.getState().pendingSync).toBeGreaterThan(0);
+    expect(writes.length).toBe(writesBefore);
+    // Verbinding terug → wachtrij wordt verstuurd
+    setOnline(true);
+    await useStore.getState().flush();
+    expect(useStore.getState().pendingSync).toBe(0);
+    expect(offlineQueue.size).toBe(0);
+    expect(writes).toContain('rpc');
+  });
+
+  it('een nieuwe levering in een lopende route wordt gegeocodeerd en ingepland', async () => {
+    const { useStore, routeId, api } = await setup();
+    await useStore.getState().optimize(routeId);
+    const first = [...useStore.getState().routes[0].stops].sort((a, b) => a.sequence - b.sequence)[0];
+    await useStore.getState().setStatus(routeId, first.id, 'delivered');
+    await useStore.getState().addStopToRoute(routeId, parseAddressLine('Damrak 1, 1012 LG Amsterdam'));
+    const route = useStore.getState().routes[0];
+    expect(route.stops).toHaveLength(13);
+    expect(api.calls[api.calls.length - 1]).toBe('reoptimize');
+    const added = route.stops.find((s) => s.rawAddress.startsWith('Damrak'))!;
+    expect(added.eta).toBeTruthy();
+    expect(route.stops.find((s) => s.id === first.id)!.status).toBe('delivered');
+  });
+});
