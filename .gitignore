@@ -1,0 +1,17 @@
+node_modules/
+.next/
+dist/
+coverage/
+.expo/
+.env
+.env.local
+.env.*.local
+*.log
+__pycache__/
+.venv/
+.pytest_cache/
+ios/
+android/
+.DS_Store
+*.tsbuildinfo
+next-env.d.ts

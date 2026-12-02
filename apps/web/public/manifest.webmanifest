@@ -1,0 +1,10 @@
+{
+  "name": "SwiftRoute AI",
+  "short_name": "SwiftRoute",
+  "description": "Less Driving. More Deliveries.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b0d10",
+  "theme_color": "#0a1426",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}

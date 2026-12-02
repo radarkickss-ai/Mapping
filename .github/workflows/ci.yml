@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  typescript:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - name: Typecheck (core, client, web, mobile)
+        run: pnpm -r typecheck
+      - name: Unit tests (adresimport, geocodering, optimalisatie 60/100, leveringen, herberekening, offline sync)
+        run: pnpm -r test
+      - name: Web build
+        run: pnpm --filter @swiftroute/web build
+      - name: End-to-end rooktest (mockmodus)
+        run: |
+          cd apps/web
+          ALLOW_LOCAL_MODE=true npx next start -p 3000 &
+          npx wait-on -t 60000 http://localhost:3000/api/config
+          (cd /tmp && npm init -y >/dev/null && npm install playwright@1 >/dev/null && npx playwright install --with-deps chromium)
+          NODE_PATH=/tmp/node_modules BASE_URL=http://localhost:3000 node e2e/smoke.mjs
+      - name: iOS JS-bundle (Metro)
+        run: cd apps/mobile && CI=1 npx expo export --platform ios --output-dir /tmp/ios-export
+
+  database:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgis/postgis:16-3.4
+        env: { POSTGRES_PASSWORD: postgres }
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Migraties + RLS-beveiligingstests
+        env: { DATABASE_URL: 'postgres://postgres:postgres@localhost:5432/postgres', PGPASSWORD: postgres }
+        run: ./supabase/tests/run.sh
+
+  optimizer:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.13' }
+      - run: pip install -r services/optimizer/requirements-dev.txt
+      - run: cd services/optimizer && python -m pytest -q tests
