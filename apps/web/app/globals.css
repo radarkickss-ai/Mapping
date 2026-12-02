@@ -1,0 +1,85 @@
+@import 'tailwindcss';
+
+@theme {
+  --color-navy-950: #050a14;
+  --color-navy-900: #0a1426;
+  --color-navy-800: #0f1d36;
+  --color-navy-700: #16284a;
+  --color-navy-600: #1f3763;
+  --color-ink-900: #0b0d10;
+  --color-ink-800: #12161c;
+  --color-ink-700: #1a2029;
+  --color-ink-600: #252d39;
+  --color-neon-400: #3cff9a;
+  --color-neon-500: #1ff28a;
+  --color-neon-600: #12c96f;
+  --font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+
+:root {
+  color-scheme: dark;
+}
+
+html,
+body {
+  background: radial-gradient(1200px 600px at 10% -10%, #10234a 0%, transparent 60%), var(--color-ink-900);
+  color: #f3f6fb;
+  min-height: 100%;
+}
+
+@utility card {
+  @apply rounded-2xl border border-white/5 bg-navy-900/70 shadow-[0_8px_30px_rgba(0,0,0,0.35)] backdrop-blur;
+}
+@utility btn {
+  @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 py-3 font-semibold transition active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50;
+}
+@utility btn-primary {
+  @apply btn bg-neon-500 text-ink-900 hover:bg-neon-400 shadow-[0_0_24px_rgba(31,242,138,0.25)];
+}
+@utility btn-secondary {
+  @apply btn bg-white/5 text-white hover:bg-white/10 border border-white/10;
+}
+@utility btn-danger {
+  @apply btn bg-red-500/15 text-red-300 hover:bg-red-500/25 border border-red-500/30;
+}
+@utility input {
+  @apply w-full rounded-xl border border-white/10 bg-ink-800 px-3 py-2.5 text-white placeholder:text-white/30 outline-none focus:border-neon-500/60 focus:ring-2 focus:ring-neon-500/20;
+}
+@utility label {
+  @apply mb-1 block text-xs font-medium uppercase tracking-wide text-white/50;
+}
+@utility chip {
+  @apply inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium;
+}
+
+.leaflet-container {
+  background: #0b0d10;
+  font-family: inherit;
+}
+.sr-marker {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  border: 2px solid rgba(255, 255, 255, 0.9);
+  color: #0b0d10;
+  font-weight: 800;
+  font-size: 11px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+}
+.sr-marker.current {
+  box-shadow: 0 0 0 6px rgba(249, 115, 22, 0.35), 0 2px 8px rgba(0, 0, 0, 0.5);
+}
+.sr-me {
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  background: #1ff28a;
+  border: 3px solid #fff;
+  box-shadow: 0 0 0 8px rgba(31, 242, 138, 0.25);
+}
+.leaflet-popup-content-wrapper,
+.leaflet-popup-tip {
+  background: #0f1d36 !important;
+  color: #f3f6fb !important;
+}

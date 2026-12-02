@@ -38,6 +38,16 @@ do $$ declare r jsonb; begin
   assert (r -> 'remote' ->> 'delivery_status') = 'delivered', 'conflict moet serverversie teruggeven';
 end $$;
 
+-- Een afgeronde levering kan niet per ongeluk terug naar open; wel bewust naar 'retry'
+update public.stops set delivery_status = 'pending', completed_at = null where id = '20000000-0000-0000-0000-000000000001';
+do $$ begin
+  assert (select delivery_status from public.stops where id = '20000000-0000-0000-0000-000000000001') = 'delivered', 'afgeleverd werd teruggezet!';
+end $$;
+update public.stops set delivery_status = 'retry' where id = '20000000-0000-0000-0000-000000000001';
+do $$ begin
+  assert (select delivery_status from public.stops where id = '20000000-0000-0000-0000-000000000001') = 'retry', 'retry moet toegestaan zijn';
+end $$;
+
 -- Gebruiker B ziet niets van A
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', true);
 do $$ begin

@@ -197,6 +197,23 @@ begin
   return new;
 end;
 $$;
+-- Een afgeronde levering wordt nooit stilzwijgend teruggezet naar "open" (bijv. door een verouderde
+-- volledige route-synchronisatie van een ander apparaat). Terugdraaien kan bewust via status 'retry'.
+create or replace function public.protect_final_status() returns trigger
+language plpgsql as $$
+begin
+  if old.delivery_status in ('delivered', 'not_home', 'refused', 'wrong_address')
+     and new.delivery_status in ('pending', 'en_route') then
+    new.delivery_status := old.delivery_status;
+    new.completed_at := old.completed_at;
+    new.attempts := greatest(old.attempts, new.attempts);
+    new.proof := coalesce(new.proof, old.proof);
+  end if;
+  return new;
+end;
+$$;
+create trigger stops_protect_final before update on public.stops for each row execute function public.protect_final_status();
+
 create trigger routes_touch before update on public.routes for each row execute function public.touch_updated_at();
 create trigger stops_touch before update on public.stops for each row execute function public.touch_updated_at();
 create trigger settings_touch before update on public.user_settings for each row execute function public.touch_updated_at();

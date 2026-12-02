@@ -26,6 +26,12 @@ export interface PlanOptions {
   departure?: Date;
   timeZone?: string;
   timeLimitMs?: number;
+  /**
+   * Volgorde berekend door een externe solver (bijv. de OR-Tools-service), als knoopindices
+   * van buildSolverProblem(). Wordt gevalideerd; bij een ongeldige volgorde valt de planner
+   * terug op de ingebouwde solver.
+   */
+  presetOrder?: number[];
 }
 
 const isDone = (s: Stop) => FINAL_STATUSES.includes(s.status);
@@ -129,6 +135,21 @@ function buildProblem(route: Route, pp: PlanningPoints, matrix: TravelMatrix, de
   };
 }
 
+/** Controleer of een externe volgorde elke stop exact één keer bevat en de vaste prefix respecteert. */
+export function isValidOrder(problem: SolverProblem, order: number[]): boolean {
+  if (order.length !== problem.n) return false;
+  const seen = new Set(order);
+  if (seen.size !== problem.n || order.some((i) => !Number.isInteger(i) || i < 1 || i > problem.n)) return false;
+  return (problem.fixedPrefix ?? []).every((node, idx) => order[idx] === node);
+}
+
+/** Het solverprobleem zoals planRoute het opbouwt — voor externe solvers (OR-Tools). */
+export function buildSolverProblem(route: Route, matrix: TravelMatrix, opts: PlanOptions = {}): SolverProblem {
+  const pp = planningPoints(route, opts);
+  const departure = opts.departure ?? (opts.reoptimize ? new Date() : new Date(route.startTime));
+  return buildProblem(route, pp, matrix, departure, opts);
+}
+
 function toMetrics(s: Schedule, departure: Date, stopCount: number, originServiceSec = 0): RouteMetrics {
   const end = new Date(departure.getTime() + (s.endSec + originServiceSec) * 1000);
   return {
@@ -164,7 +185,9 @@ export function planRoute(route: Route, matrix: TravelMatrix, opts: PlanOptions 
   }
   const departure = opts.departure ?? (opts.reoptimize ? new Date() : new Date(route.startTime));
   const problem = buildProblem(route, pp, matrix, departure, opts);
-  const result = solve(problem);
+  const result = opts.presetOrder && isValidOrder(problem, opts.presetOrder)
+    ? { order: opts.presetOrder, schedule: simulate(problem, opts.presetOrder), elapsedMs: 0, iterations: 0, objective: 0 }
+    : solve(problem);
   const stopMap = new Map(route.stops.map((s) => [s.id, { ...s }]));
   const nodeStop = (idx: number) => {
     const nd = pp.nodes[idx];

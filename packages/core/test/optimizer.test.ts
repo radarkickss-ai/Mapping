@@ -153,3 +153,19 @@ describe('live herberekening met route-locking', () => {
     expect(pp.nodes.some((n) => n.kind === 'stop' && n.stopId === first.id)).toBe(true);
   });
 });
+
+describe('externe solver (OR-Tools)', () => {
+  it('gebruikt een geldige externe volgorde en weigert een ongeldige', async () => {
+    const { buildSolverProblem, isValidOrder } = await import('../src');
+    const route = await buildRoute(6);
+    const matrix = await mockMatrixFor(route);
+    const problem = buildSolverProblem(route, matrix);
+    expect(problem.n).toBe(6);
+    const reversed = [6, 5, 4, 3, 2, 1];
+    expect(isValidOrder(problem, reversed)).toBe(true);
+    expect(isValidOrder(problem, [1, 1, 2, 3, 4, 5])).toBe(false);
+    const { plannedStopIds } = planRoute(route, matrix, { presetOrder: reversed });
+    expect(plannedStopIds).toHaveLength(6);
+    expect(plannedStopIds[0]).toBe(route.stops[5].id);
+  });
+});

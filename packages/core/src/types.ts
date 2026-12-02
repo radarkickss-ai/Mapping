@@ -106,6 +106,8 @@ export interface Stop {
   proof?: ProofOfDelivery;
   updatedAt: string; // ISO
   version: number;
+  /** Laatst bekende versie op de server (voor optimistic concurrency bij offline sync). */
+  serverVersion?: number;
 }
 
 export interface BreakRule {

@@ -1,0 +1,100 @@
+'use client';
+import { modeLabel, parseAddressLine, type NavigationApp, type OptimizationMode, type VehicleType } from '@swiftroute/core';
+import { useEffect, useState } from 'react';
+import { ErrorNote, PageHeader } from '@/components/ui';
+import { api, type ServerConfig } from '@/lib/api';
+import { useStore } from '@/lib/store';
+
+const VEHICLES: [VehicleType, string][] = [['van', 'Bestelbus'], ['car', 'Auto'], ['truck', 'Vrachtwagen'], ['bike', 'Fiets'], ['ebike', 'E-bike'], ['scooter', 'Scooter']];
+
+export default function SettingsPage() {
+  const settings = useStore((s) => s.settings);
+  const update = useStore((s) => s.updateSettings);
+  const [cfg, setCfg] = useState<ServerConfig | null>(null);
+  const [startText, setStartText] = useState(settings.defaultStart?.label ?? '');
+  const [msg, setMsg] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => void api.config().then(setCfg).catch(() => null), []);
+
+  const saveStart = async () => {
+    setError(null);
+    if (!startText.trim()) return update({ defaultStart: undefined });
+    try {
+      const { results } = await api.geocode([parseAddressLine(startText)]);
+      if (results[0].status === 'failed') throw new Error('Adres niet gevonden.');
+      update({ defaultStart: { label: results[0].formattedAddress || startText, lat: results[0].lat, lng: results[0].lng } });
+      setMsg('Standaard startlocatie opgeslagen.');
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+
+  const brk = settings.breaks[0];
+  return (
+    <>
+      <PageHeader title="Instellingen" />
+      <div className="grid gap-6 lg:grid-cols-2">
+        <section className="card space-y-4 p-5">
+          <h2 className="font-bold">Navigatie</h2>
+          <div>
+            <label className="label">Standaard navigatie-app</label>
+            <div className="grid grid-cols-3 gap-1 rounded-xl bg-white/5 p-1 text-sm">
+              {([['internal', 'SwiftRoute'], ['google', 'Google Maps'], ['apple', 'Apple Maps']] as [NavigationApp, string][]).map(([k, l]) => (
+                <button key={k} onClick={() => update({ preferredNavigation: k })} className={`rounded-lg py-2 ${settings.preferredNavigation === k ? 'bg-neon-500 font-semibold text-ink-900' : 'text-white/60'}`}>{l}</button>
+              ))}
+            </div>
+          </div>
+          <label className="flex items-center justify-between"><span>Gesproken instructies</span><input type="checkbox" className="h-5 w-5 accent-[#1ff28a]" checked={settings.voiceGuidance} onChange={(e) => update({ voiceGuidance: e.target.checked })} /></label>
+          <label className="flex items-center justify-between"><span>Automatisch naar volgende stop</span><input type="checkbox" className="h-5 w-5 accent-[#1ff28a]" checked={settings.autoAdvance} onChange={(e) => update({ autoAdvance: e.target.checked })} /></label>
+        </section>
+        <section className="card space-y-4 p-5">
+          <h2 className="font-bold">Routeplanning</h2>
+          <div>
+            <label className="label">Standaard optimalisatie</label>
+            <select className="input" value={settings.defaultOptimizationMode} onChange={(e) => update({ defaultOptimizationMode: e.target.value as OptimizationMode })}>
+              {(['fastest', 'shortest', 'smart'] as const).map((m) => <option key={m} value={m}>{modeLabel(m)}</option>)}
+            </select>
+          </div>
+          <div>
+            <label className="label">Standaard startlocatie</label>
+            <div className="flex gap-2"><input className="input" value={startText} onChange={(e) => setStartText(e.target.value)} placeholder="Adres van depot" /><button className="btn-secondary" onClick={saveStart}>Opslaan</button></div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="label">Tijd per stop (sec)</label>
+              <input className="input" type="number" min={0} max={1800} value={settings.defaultServiceTimeSec} onChange={(e) => update({ defaultServiceTimeSec: Math.max(0, Math.min(1800, Number(e.target.value) || 0)) })} />
+            </div>
+            <div>
+              <label className="label">Voertuig</label>
+              <select className="input" value={settings.vehicle.type} onChange={(e) => update({ vehicle: { ...settings.vehicle, type: e.target.value as VehicleType } })}>
+                {VEHICLES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="label">Pauze na (min)</label>
+              <input className="input" type="number" min={0} max={720} value={brk?.afterMinutes ?? 0} onChange={(e) => update({ breaks: [{ afterMinutes: Number(e.target.value) || 0, durationMinutes: brk?.durationMinutes ?? 30 }] })} />
+            </div>
+            <div>
+              <label className="label">Pauzeduur (min)</label>
+              <input className="input" type="number" min={0} max={120} value={brk?.durationMinutes ?? 0} onChange={(e) => update({ breaks: Number(e.target.value) ? [{ afterMinutes: brk?.afterMinutes ?? 270, durationMinutes: Number(e.target.value) }] : [] })} />
+            </div>
+          </div>
+          <label className="flex items-center justify-between"><span>Tol vermijden</span><input type="checkbox" className="h-5 w-5 accent-[#1ff28a]" checked={!!settings.vehicle.avoidTolls} onChange={(e) => update({ vehicle: { ...settings.vehicle, avoidTolls: e.target.checked } })} /></label>
+          {msg && <p className="text-sm text-neon-400">{msg}</p>}
+          <ErrorNote error={error} />
+        </section>
+        <section className="card space-y-2 p-5 lg:col-span-2">
+          <h2 className="font-bold">Diensten (server)</h2>
+          {cfg ? (
+            <ul className="grid gap-2 text-sm sm:grid-cols-3">
+              <li>Geocoder: <b>{cfg.geocoder}</b> {cfg.mockGeocoder && <span className="text-amber-300">(mock)</span>}</li>
+              <li>Routering: <b>{cfg.routing}</b> {cfg.mockRouting && <span className="text-amber-300">(mock)</span>} {cfg.trafficAware ? '· live verkeer' : '· zonder live verkeer'}</li>
+              <li>Optimalisatie: <b>{cfg.orTools ? 'OR-Tools + SwiftRoute ILS' : 'SwiftRoute ILS'}</b></li>
+              <li>AI-assistent: <b>{cfg.assistantLlm ? 'regels + Claude' : 'regels'}</b></li>
+            </ul>
+          ) : <p className="text-sm text-white/50">Server niet bereikbaar.</p>}
+        </section>
+      </div>
+    </>
+  );
+}
