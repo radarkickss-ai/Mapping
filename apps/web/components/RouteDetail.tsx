@@ -96,7 +96,7 @@ export function RouteDetail({ route }: { route?: Route }) {
             {problems.map((s) => (
               <li key={s.id}>
                 <div className="mb-1 text-xs text-white/50">
-                  {s.geocodeStatus === 'failed' ? 'Niet gevonden' : 'Onzeker resultaat — controleer'}: “{s.rawAddress}”
+                  {s.geocodeError ? 'Geocoder was niet bereikbaar — probeer opnieuw' : s.geocodeStatus === 'failed' ? 'Niet gevonden' : 'Onzeker resultaat — controleer'}: “{s.rawAddress}”
                 </div>
                 <FixAddress route={route} stop={s} />
               </li>

@@ -16,6 +16,8 @@ export interface GeocodeResult {
   status: 'ok' | 'ambiguous' | 'failed';
   provider: string;
   candidates?: { formattedAddress: string; lat: number; lng: number }[];
+  /** Gezet als de geocoder niet bereikbaar was (dus NIET "adres niet gevonden"). */
+  error?: string;
 }
 
 export interface Geocoder {
@@ -52,38 +54,79 @@ export class PdokGeocoder implements Geocoder {
   readonly maxRps = 10;
   constructor(private fetchFn: FetchLike = fetch as unknown as FetchLike, private baseUrl = 'https://api.pdok.nl/bzk/locatieserver/search/v3_1') {}
 
-  async geocode(a: ParsedAddress): Promise<GeocodeResult> {
-    if (a.country !== 'NL') return FAILED(this.name, a.raw);
-    const q = a.postalCode && a.houseNumber
-      ? `${a.postalCode.replace(/\s/g, '')} ${a.houseNumber}${a.houseNumberAddition ? ' ' + a.houseNumberAddition : ''}`
-      : formatAddress(a) || a.raw;
+  private async search(q: string): Promise<any[]> {
     const url = `${this.baseUrl}/free?q=${encodeURIComponent(q)}&fq=type:adres&rows=5&fl=weergavenaam,straatnaam,huisnummer,huisletter,huisnummertoevoeging,postcode,woonplaatsnaam,centroide_ll,score`;
     const res = await this.fetchFn(url);
     if (!res.ok) throw new GeocodeError(`PDOK gaf status ${res.status}`, res.status >= 500 || res.status === 429);
     const body = await res.json();
-    const docs: any[] = body?.response?.docs ?? [];
-    if (docs.length === 0) return FAILED(this.name, a.raw);
-    const toResult = (d: any) => {
-      const m = /POINT\(([-\d.]+) ([-\d.]+)\)/.exec(d.centroide_ll ?? '');
-      return m ? { formattedAddress: d.weergavenaam as string, lng: Number(m[1]), lat: Number(m[2]) } : null;
+    return body?.response?.docs ?? [];
+  }
+
+  /**
+   * Zoekstrategie:
+   *  1. postcode + huisnummer (BAG-sleutel, meest betrouwbaar);
+   *  2. als dat geen exact huisnummer oplevert (bijv. verkeerde postcode in de aangeleverde lijst):
+   *     straat + huisnummer + plaats.
+   * Een resultaat waarvan straat én plaats niet overeenkomen, telt als "niet gevonden".
+   */
+  async geocode(a: ParsedAddress): Promise<GeocodeResult> {
+    if (a.country !== 'NL') return FAILED(this.name, a.raw);
+    const queries: string[] = [];
+    const num = `${a.houseNumber ?? ''}${a.houseNumberAddition ? ' ' + a.houseNumberAddition : ''}`.trim();
+    if (a.postalCode && a.houseNumber) queries.push(`${a.postalCode.replace(/\s/g, '')} ${num}`);
+    if (a.street) queries.push([a.street, num, a.city ?? a.postalCode].filter(Boolean).join(' '));
+    if (!queries.length) queries.push(formatAddress(a) || a.raw);
+
+    let fallback: { doc: any; docs: any[] } | undefined;
+    for (const q of queries) {
+      const docs = await this.search(q);
+      if (!docs.length) continue;
+      const exact = docs.find((d) => this.numberMatches(d, a) && this.streetMatches(d, a));
+      if (exact) return this.toResult(exact, docs, a, true);
+      if (!fallback) fallback = { doc: docs[0], docs };
+    }
+    if (!fallback) return FAILED(this.name, a.raw);
+    const plausible = this.streetMatches(fallback.doc, a) || this.cityMatches(fallback.doc, a);
+    return plausible ? this.toResult(fallback.doc, fallback.docs, a, false) : FAILED(this.name, a.raw);
+  }
+
+  private norm(s?: string) {
+    return (s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  }
+  private numberMatches(d: any, a: ParsedAddress) {
+    if (!a.houseNumber) return true;
+    if (String(d.huisnummer) !== a.houseNumber) return false;
+    if (!a.houseNumberAddition) return true;
+    const add = this.norm(a.houseNumberAddition);
+    return this.norm(d.huisletter) === add || this.norm(d.huisnummertoevoeging) === add || this.norm(`${d.huisletter ?? ''}${d.huisnummertoevoeging ?? ''}`) === add;
+  }
+  private streetMatches(d: any, a: ParsedAddress) {
+    if (!a.street) return true;
+    const x = this.norm(d.straatnaam), y = this.norm(a.street);
+    return !!x && (x === y || x.includes(y) || y.includes(x));
+  }
+  private cityMatches(d: any, a: ParsedAddress) {
+    if (a.city) return this.norm(d.woonplaatsnaam) === this.norm(a.city);
+    return !!a.postalCode && String(d.postcode).slice(0, 4) === a.postalCode.slice(0, 4);
+  }
+  private toResult(d: any, docs: any[], a: ParsedAddress, exact: boolean): GeocodeResult {
+    const pt = (x: any) => {
+      const m = /POINT\(([-\d.]+) ([-\d.]+)\)/.exec(x.centroide_ll ?? '');
+      return m ? { formattedAddress: x.weergavenaam as string, lng: Number(m[1]), lat: Number(m[2]) } : null;
     };
-    const best = docs[0];
-    const loc = toResult(best);
+    const loc = pt(d);
     if (!loc) return FAILED(this.name, a.raw);
-    const exactNumber = a.houseNumber ? String(best.huisnummer) === a.houseNumber : true;
-    const maxScore = docs[0].score ?? 1;
-    const second = docs[1]?.score ?? 0;
-    const confident = exactNumber && (docs.length === 1 || second < maxScore * 0.9 || (a.postalCode && best.postcode === a.postalCode.replace(/\s/g, '')));
+    const pc = d.postcode ? `${String(d.postcode).slice(0, 4)} ${String(d.postcode).slice(4)}` : undefined;
     return {
       ...loc,
-      street: best.straatnaam,
-      houseNumber: best.huisnummer !== undefined ? String(best.huisnummer) : undefined,
-      postalCode: best.postcode ? `${String(best.postcode).slice(0, 4)} ${String(best.postcode).slice(4)}` : undefined,
-      city: best.woonplaatsnaam,
-      confidence: confident ? 0.95 : 0.6,
-      status: confident ? 'ok' : 'ambiguous',
+      street: d.straatnaam,
+      houseNumber: d.huisnummer !== undefined ? String(d.huisnummer) : undefined,
+      postalCode: pc,
+      city: d.woonplaatsnaam,
+      confidence: exact ? 0.95 : 0.6,
+      status: exact ? 'ok' : 'ambiguous',
       provider: this.name,
-      candidates: docs.map(toResult).filter(Boolean) as GeocodeResult['candidates'],
+      candidates: docs.map(pt).filter(Boolean) as GeocodeResult['candidates'],
     };
   }
 }
@@ -295,6 +338,8 @@ export interface BatchGeocodeStats {
   cacheHits: number;
   apiCalls: number;
   failed: number;
+  /** Adressen waarvoor de geocoder onbereikbaar was of een fout gaf. */
+  errors: number;
 }
 
 /**
@@ -310,7 +355,7 @@ export async function batchGeocode(
   const retries = opts.retries ?? 2;
   const minInterval = 1000 / geocoder.maxRps;
   const concurrency = Math.max(1, Math.min(opts.concurrency ?? 4, Math.ceil(geocoder.maxRps)));
-  const stats: BatchGeocodeStats = { total: addresses.length, cacheHits: 0, apiCalls: 0, failed: 0 };
+  const stats: BatchGeocodeStats = { total: addresses.length, cacheHits: 0, apiCalls: 0, failed: 0, errors: 0 };
   const results: GeocodeResult[] = new Array(addresses.length);
 
   const byKey = new Map<string, number[]>();
@@ -347,7 +392,8 @@ export async function batchGeocode(
           } catch (e) {
             const retryable = e instanceof GeocodeError ? e.retryable : true;
             if (!retryable || attempt === retries) {
-              result = FAILED(geocoder.name, a.raw);
+              result = { ...FAILED(geocoder.name, a.raw), error: e instanceof Error ? e.message : String(e) };
+              stats.errors++;
               break;
             }
             await sleep(250 * 2 ** attempt);

@@ -24,6 +24,40 @@ describe('geocodering', () => {
     await expect(g2.geocode(parseAddressLine('Damrak 1, 1012 LG Amsterdam'))).rejects.toBeInstanceOf(GeocodeError);
   });
 
+  it('PDOK: verkeerde postcode → tweede zoekpoging op straat + nummer + plaats', async () => {
+    const doc = (straat: string, nr: number, pc: string, plaats: string) => ({ weergavenaam: `${straat} ${nr}, ${pc} ${plaats}`, straatnaam: straat, huisnummer: nr, postcode: pc, woonplaatsnaam: plaats, centroide_ll: 'POINT(4.9 52.37)' });
+    const urls: string[] = [];
+    const fetchFn = (async (url: string) => {
+      urls.push(decodeURIComponent(url));
+      return url.includes('q=1012LG')
+        ? json({ response: { docs: [doc('Damrak', 8, '1012LG', 'Amsterdam')] } })
+        : json({ response: { docs: [doc('Damrak', 20, '1012LJ', 'Amsterdam')] } });
+    }) as unknown as FetchLike;
+    const r = await new PdokGeocoder(fetchFn).geocode(parseAddressLine('Damrak 20, 1012 LG Amsterdam'));
+    expect(urls).toHaveLength(2);
+    expect(urls[1]).toContain('q=Damrak 20 Amsterdam');
+    expect(r).toMatchObject({ status: 'ok', houseNumber: '20', postalCode: '1012 LJ' });
+  });
+
+  it('PDOK: een andere straat in een andere plaats telt als niet gevonden', async () => {
+    const fetchFn = (async () => json({ response: { docs: [{ weergavenaam: 'Amsterdamsestraatweg 999, 3555HS Utrecht', straatnaam: 'Amsterdamsestraatweg', huisnummer: 999, postcode: '3555HS', woonplaatsnaam: 'Utrecht', centroide_ll: 'POINT(5.1 52.1)' }] } })) as unknown as FetchLike;
+    const r = await new PdokGeocoder(fetchFn).geocode(parseAddressLine('Nietbestaandestraat 999, 1012 ZZ Amsterdam'));
+    expect(r.status).toBe('failed');
+  });
+
+  it('PDOK: huisletter moet overeenkomen voor een zeker resultaat', async () => {
+    const fetchFn = (async () => json({ response: { docs: [{ weergavenaam: 'Kerkstraat 10B, 1017GB Amsterdam', straatnaam: 'Kerkstraat', huisnummer: 10, huisletter: 'B', postcode: '1017GB', woonplaatsnaam: 'Amsterdam', centroide_ll: 'POINT(4.9 52.36)' }] } })) as unknown as FetchLike;
+    expect((await new PdokGeocoder(fetchFn).geocode(parseAddressLine('Kerkstraat 10B, 1017 GB Amsterdam'))).status).toBe('ok');
+    expect((await new PdokGeocoder(fetchFn).geocode(parseAddressLine('Kerkstraat 10A, 1017 GB Amsterdam'))).status).toBe('ambiguous');
+  });
+
+  it('batchGeocode: onbereikbare geocoder is een fout, geen "niet gevonden"', async () => {
+    const down: Geocoder = { name: 'down', isMock: false, maxRps: 1000, geocode: async () => { throw new TypeError('fetch failed'); } };
+    const { results, stats } = await batchGeocode(down, [parseAddressLine('Damrak 1, 1012 LG Amsterdam')], { retries: 1 });
+    expect(results[0]).toMatchObject({ status: 'failed', error: 'fetch failed' });
+    expect(stats.errors).toBe(1);
+  });
+
   it('Nominatim stuurt User-Agent mee en respecteert 1 req/s', async () => {
     const fetchFn = vi.fn(async () => json([{ lat: '52.1', lon: '5.1', display_name: 'X', address: { house_number: '10', road: 'Kerkstraat' } }]));
     const g = new NominatimGeocoder(fetchFn as unknown as FetchLike, 'https://nominatim.example', 'Test/1.0');

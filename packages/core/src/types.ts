@@ -86,6 +86,8 @@ export interface Stop {
   lat?: number;
   lng?: number;
   geocodeStatus: GeocodeStatus;
+  /** Technische fout bij geocoderen (dienst onbereikbaar) — opnieuw proberen kan helpen. */
+  geocodeError?: string;
   geocodeConfidence?: number;
   geocodeProvider?: string;
   /** Plaats in de (geoptimaliseerde) volgorde, 1-based. */
