@@ -3,11 +3,13 @@ import {
   type OptimizationMode, type ParsedAddress,
 } from '@swiftroute/core';
 import * as DocumentPicker from 'expo-document-picker';
+import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
+import * as ImagePicker from 'expo-image-picker';
 import { File } from 'expo-file-system';
 import * as Location from 'expo-location';
 import { useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Alert, Pressable, Text, View } from 'react-native';
 import { Button, Card, Input, Note, Screen, Segmented, s } from '../../src/components/ui';
 import { api, useStore } from '../../src/lib/store';
 import { colors } from '../../src/theme';
@@ -17,6 +19,9 @@ export default function ImportScreen() {
   const settings = useStore((st) => st.settings);
   const newRoute = useStore((st) => st.newRoute);
   const importAddresses = useStore((st) => st.importAddresses);
+  const optimize = useStore((st) => st.optimize);
+  const [scanning, setScanning] = useState(false);
+  const [unreadable, setUnreadable] = useState<string[]>([]);
   const [text, setText] = useState('');
   const [list, setList] = useState<ParsedAddress[]>([]);
   const [mode, setMode] = useState<OptimizationMode>(settings.defaultOptimizationMode);
@@ -49,6 +54,43 @@ export default function ImportScreen() {
     }
   };
 
+  /** Foto's van de papieren rittenlijst → adressen (server leest ze uit), daarna controleren. */
+  const scanList = () =>
+    Alert.alert('Rittenlijst scannen', 'Maak een foto van je lijst of kies foto’s (max. 6 pagina’s).', [
+      { text: 'Camera', onPress: () => void pickAndScan('camera') },
+      { text: 'Fotobibliotheek', onPress: () => void pickAndScan('library') },
+      { text: 'Annuleren', style: 'cancel' },
+    ]);
+
+  const pickAndScan = async (source: 'camera' | 'library') => {
+    setError(null);
+    const perm = source === 'camera' ? await ImagePicker.requestCameraPermissionsAsync() : await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) return setError('Geef toestemming voor de camera/foto’s om te scannen.');
+    const res = source === 'camera'
+      ? await ImagePicker.launchCameraAsync({ quality: 1 })
+      : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsMultipleSelection: true, selectionLimit: 6, quality: 1 });
+    if (res.canceled) return;
+    setScanning(true);
+    try {
+      const images = [];
+      for (const asset of res.assets.slice(0, 6)) {
+        // Verkleinen tot max. 2000 px: scherp genoeg voor tekst, klein genoeg voor de upload.
+        const ctx = ImageManipulator.manipulate(asset.uri);
+        if (Math.max(asset.width, asset.height) > 2000) ctx.resize(asset.width >= asset.height ? { width: 2000 } : { height: 2000 });
+        const out = await (await ctx.renderAsync()).saveAsync({ format: SaveFormat.JPEG, compress: 0.85, base64: true });
+        if (out.base64) images.push({ mediaType: 'image/jpeg' as const, data: out.base64 });
+      }
+      const r = await api.scan(images);
+      if (!r.addresses.length) setError('Geen adressen gevonden. Maak een scherpere foto met de hele lijst in beeld.');
+      add(r.addresses);
+      setUnreadable(r.unreadable);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setScanning(false);
+    }
+  };
+
   const useMyLocation = async () => {
     const perm = await Location.requestForegroundPermissionsAsync();
     if (!perm.granted) return setError('Geef toestemming voor locatie.');
@@ -69,6 +111,8 @@ export default function ImportScreen() {
       }
       const route = newRoute({ mode, start: startPlace, startTime: new Date().toISOString() });
       const { failed } = await importAddresses(route.id, list, (d, t) => setProgress(`${d}/${t} gegeocodeerd`));
+      setProgress('Route optimaliseren…');
+      await optimize(route.id, mode);
       setProgress(null);
       setList([]);
       if (failed) setError(`${failed} adres(sen) niet gevonden — corrigeer ze op het Route-scherm.`);
@@ -81,6 +125,8 @@ export default function ImportScreen() {
 
   return (
     <Screen title="Adressen">
+      <Button title={scanning ? 'Adressen uitlezen…' : '📷 Scan rittenlijst'} onPress={scanList} loading={scanning} big />
+      {unreadable.length > 0 && <Note tone="warn" text={`Niet leesbaar, voeg handmatig toe: ${unreadable.join(' · ')}`} />}
       <Card style={{ gap: 10 }}>
         <Input multiline placeholder={'Eén adres per regel\nStraatnaam 10, 1012 AB Amsterdam'} value={text} onChangeText={setText} style={{ minHeight: 120, textAlignVertical: 'top' }} />
         <View style={s.row}>
@@ -92,19 +138,27 @@ export default function ImportScreen() {
       {list.length > 0 && (
         <Card style={{ gap: 8 }}>
           <View style={[s.row, { justifyContent: 'space-between' }]}>
-            <Text style={s.h2}>{list.length} adressen</Text>
+            <Text style={s.h2}>{list.length} adressen <Text style={s.muted}>· tik om te verbeteren</Text></Text>
             {dups.size > 0 && <Pressable onPress={() => setList(dedupeAddresses(list).unique)}><Text style={{ color: colors.amber }}>{dups.size} dubbel — verwijder</Text></Pressable>}
           </View>
           {list.map((a, i) => (
-            <View key={i} style={[s.row, { paddingVertical: 6, borderTopWidth: i ? 1 : 0, borderColor: colors.border }]}>
+            <Pressable
+              key={i}
+              onPress={() =>
+                Alert.prompt('Adres aanpassen', 'Verbeter het adres zoals het op je lijst staat.', (text) => {
+                  if (text?.trim()) setList((l) => l.map((x, j) => (j === i ? { ...parseAddressLine(text), notes: x.notes, timeWindowStart: x.timeWindowStart, timeWindowEnd: x.timeWindowEnd } : x)));
+                }, 'plain-text', formatAddress(a) || a.raw)
+              }
+              style={[s.row, { paddingVertical: 6, borderTopWidth: i ? 1 : 0, borderColor: colors.border }]}
+            >
               <Text style={[s.muted, { width: 26 }]}>{i + 1}</Text>
               <View style={{ flex: 1 }}>
                 <Text style={s.text} numberOfLines={1}>{formatAddress(a) || a.raw}</Text>
-                {issues[i].length > 0 && <Text style={{ color: colors.red, fontSize: 12 }}>{issues[i].map((x) => x.message).join(' ')}</Text>}
+                {issues[i].length > 0 && <Text style={{ color: issues[i].some((x) => x.severity === 'error') ? colors.red : colors.amber, fontSize: 12 }}>{issues[i].map((x) => x.message).join(' ')}</Text>}
                 {dups.has(i) && <Text style={{ color: colors.amber, fontSize: 12 }}>Dubbel adres</Text>}
               </View>
               <Pressable onPress={() => setList((l) => l.filter((_, j) => j !== i))} hitSlop={10}><Text style={{ color: colors.faint, fontSize: 18 }}>✕</Text></Pressable>
-            </View>
+            </Pressable>
           ))}
         </Card>
       )}
@@ -120,7 +174,7 @@ export default function ImportScreen() {
       </Card>
       {error && <Note tone="error" text={error} />}
       {progress && <Note tone="ok" text={progress} />}
-      <Button title={`Controleer & geocodeer${list.length ? ` (${list.length})` : ''}`} onPress={submit} disabled={!list.length || !!progress} big />
+      <Button title={`Plan mijn route${list.length ? ` (${list.length})` : ''}`} onPress={submit} disabled={!list.length || !!progress} big />
     </Screen>
   );
 }

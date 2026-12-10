@@ -48,6 +48,8 @@ export interface ParsedAddress {
   notes?: string;
   timeWindowStart?: string; // "HH:MM"
   timeWindowEnd?: string; // "HH:MM"
+  /** Uit een foto gelezen en (deels) onzeker: laat de bezorger dit adres controleren. */
+  needsReview?: boolean;
 }
 
 export type AddressIssueCode =
@@ -56,7 +58,8 @@ export type AddressIssueCode =
   | 'missing_postal_code_and_city'
   | 'invalid_postal_code'
   | 'invalid_time_window'
-  | 'unparseable';
+  | 'unparseable'
+  | 'scan_uncertain';
 
 export interface AddressIssue {
   code: AddressIssueCode;
@@ -86,6 +89,8 @@ export interface Stop {
   lat?: number;
   lng?: number;
   geocodeStatus: GeocodeStatus;
+  /** Technische fout bij geocoderen (dienst onbereikbaar) — opnieuw proberen kan helpen. */
+  geocodeError?: string;
   geocodeConfidence?: number;
   geocodeProvider?: string;
   /** Plaats in de (geoptimaliseerde) volgorde, 1-based. */

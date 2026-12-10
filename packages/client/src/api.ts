@@ -14,6 +14,7 @@ export interface ServerConfig {
   trafficAware: boolean;
   orTools: boolean;
   assistantLlm: boolean;
+  photoScan?: boolean;
   configError: string | null;
 }
 
@@ -35,7 +36,7 @@ export interface OptimizeReply {
 
 export interface GeocodeReply {
   results: GeocodeResult[];
-  stats: { total: number; cacheHits: number; apiCalls: number; failed: number };
+  stats: { total: number; cacheHits: number; apiCalls: number; failed: number; errors: number };
   provider: string;
   mock: boolean;
 }
@@ -77,17 +78,20 @@ export function createApi(opts: { baseUrl: string; getAccessToken: () => Promise
       call<OptimizeReply>('/api/optimize', { route, options }),
     geometry: (points: { lat: number; lng: number }[], steps = true) => call<GeometryReply>('/api/geometry', { points, steps }),
     assistant: (question: string, route?: Route) => call<AssistantReply>('/api/assistant', { question, route }),
+    /** Foto's (base64, zonder data:-prefix) van een rittenlijst uitlezen. */
+    scan: (images: { mediaType: 'image/jpeg' | 'image/png' | 'image/webp'; data: string }[]) =>
+      call<{ addresses: ParsedAddress[]; unreadable: string[] }>('/api/scan', { images }),
 
     /** Geocodeer in batches van max. 250 (API-limiet) met voortgang. */
     geocodeAll: async (addresses: ParsedAddress[], onProgress?: (done: number, total: number) => void) => {
       const results: GeocodeResult[] = [];
       let mock = false;
-      const stats = { total: 0, cacheHits: 0, apiCalls: 0, failed: 0 };
+      const stats = { total: 0, cacheHits: 0, apiCalls: 0, failed: 0, errors: 0 };
       for (let i = 0; i < addresses.length; i += 250) {
         const r = await api.geocode(addresses.slice(i, i + 250));
         results.push(...r.results);
         mock = mock || r.mock;
-        for (const k of Object.keys(stats) as (keyof typeof stats)[]) stats[k] += r.stats[k];
+        for (const k of Object.keys(stats) as (keyof typeof stats)[]) stats[k] += r.stats[k] ?? 0;
         onProgress?.(Math.min(addresses.length, i + 250), addresses.length);
       }
       return { results, mock, stats };

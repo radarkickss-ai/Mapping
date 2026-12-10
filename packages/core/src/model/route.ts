@@ -55,7 +55,7 @@ export function stopFromAddress(routeId: string, a: ParsedAddress, seq: number, 
 }
 
 export function applyGeocode(stop: Stop, g: GeocodeResult): Stop {
-  if (g.status === 'failed') return { ...stop, geocodeStatus: 'failed', geocodeProvider: g.provider, updatedAt: nowIso(), version: stop.version + 1 };
+  if (g.status === 'failed') return { ...stop, geocodeStatus: 'failed', geocodeError: g.error, geocodeProvider: g.provider, updatedAt: nowIso(), version: stop.version + 1 };
   return {
     ...stop,
     lat: g.lat,
@@ -65,6 +65,7 @@ export function applyGeocode(stop: Stop, g: GeocodeResult): Stop {
     postalCode: stop.postalCode ?? g.postalCode,
     city: stop.city ?? g.city,
     geocodeStatus: g.status,
+    geocodeError: undefined,
     geocodeConfidence: g.confidence,
     geocodeProvider: g.provider,
     updatedAt: nowIso(),

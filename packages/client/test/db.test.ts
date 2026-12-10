@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { parseEwkbPoint, routeToRow, rowToRoute, stopPatchToRpc, stopToRow } from '../src/db';
+import { parseEwkbPoint, routeToRow, rowToRoute, rowToSettings, settingsToRow, stopPatchToRpc, stopToRow } from '../src/db';
 
-import { applyGeocode, createRoute, MockGeocoder, parseAddressLine, stopFromAddress } from '@swiftroute/core';
+import { applyGeocode, createRoute, DEFAULT_SETTINGS, MockGeocoder, parseAddressLine, stopFromAddress } from '@swiftroute/core';
 
 function ewkb(lng: number, lat: number) {
   const buf = new ArrayBuffer(25);
@@ -29,6 +29,13 @@ describe('databasemapping', () => {
     const back = rowToRoute(row, [stopRow]);
     expect(back.start).toEqual({ label: 'Depot', lat: 52.37, lng: 4.9 });
     expect(back.stops[0]).toMatchObject({ id: route.stops[0].id, timeWindowStart: '09:00', timeWindowEnd: '12:00', lat: route.stops[0].lat, serverVersion: 2 });
+  });
+
+  it('instellingen ↔ user_settings-rij is omkeerbaar', () => {
+    const settings = { ...DEFAULT_SETTINGS, preferredNavigation: 'apple' as const, defaultStart: { label: 'Depot', lat: 52.37, lng: 4.9 }, breaks: [] };
+    const row = settingsToRow(settings, 'u1');
+    expect(row).toMatchObject({ user_id: 'u1', preferred_navigation: 'apple', default_start_location: 'SRID=4326;POINT(4.9 52.37)' });
+    expect(rowToSettings({ ...row, default_start_location: ewkb(4.9, 52.37) })).toEqual(settings);
   });
 
   it('RPC-patch bevat alleen gewijzigde velden', () => {

@@ -11,6 +11,7 @@ const config: ExpoConfig = {
   version: '0.1.0',
   orientation: 'portrait',
   userInterfaceStyle: 'dark',
+  icon: './assets/icon.png',
   backgroundColor: '#0b0d10',
   ios: {
     bundleIdentifier: process.env.IOS_BUNDLE_ID ?? 'ai.swiftroute.app',
@@ -30,6 +31,7 @@ const config: ExpoConfig = {
   },
   plugins: [
     'expo-router',
+    ['expo-splash-screen', { image: './assets/splash-icon.png', imageWidth: 160, backgroundColor: '#0b0d10' }],
     'expo-secure-store',
     ['expo-location', { locationWhenInUsePermission: 'SwiftRoute AI gebruikt je locatie voor navigatie naar je volgende stop.' }],
     ['expo-image-picker', { cameraPermission: 'SwiftRoute AI gebruikt de camera voor een foto als afleverbewijs.' }],

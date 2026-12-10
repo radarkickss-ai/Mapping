@@ -96,6 +96,49 @@ describe('app-store (gedeeld door web en iOS)', () => {
     expect(writes).toContain('rpc');
   });
 
+  it('instellingen worden naar user_settings gesynchroniseerd met de user_id van de sessie', async () => {
+    const upserts: any[] = [];
+    const ok = { error: null, data: { ok: true } };
+    const chain: any = { upsert: async (row: any, opts?: any) => (upserts.push({ row, opts }), ok), update: () => ({ eq: async () => ok }), delete: () => chain, eq: () => chain, not: async () => ok, then: (r: any) => r(ok) };
+    const sb = { from: () => chain, rpc: async () => ok, auth: { getSession: async () => ({ data: { session: { user: { id: 'user-123' } } } }) } };
+    const { useStore } = await setup(true, sb);
+    useStore.getState().updateSettings({ preferredNavigation: 'google', defaultServiceTimeSec: 120 });
+    await new Promise((r) => setTimeout(r, 20));
+    await useStore.getState().flush();
+    const settingsUpsert = upserts.find((u) => u.opts?.onConflict === 'user_id');
+    expect(settingsUpsert?.row).toMatchObject({ user_id: 'user-123', preferred_navigation: 'google', default_service_time_sec: 120 });
+    expect(useStore.getState().pendingSync).toBe(0);
+  });
+
+  it('offline gemaakte afleverfoto wordt bij herstel geüpload en het bewijs bijgewerkt', async () => {
+    const uploads: string[] = [];
+    const rpcs: any[] = [];
+    const ok = { error: null, data: { ok: true } };
+    const chain: any = { upsert: async () => ok, update: () => ({ eq: async () => ok }), delete: () => chain, eq: () => chain, not: async () => ok, then: (r: any) => r(ok) };
+    const sb = {
+      from: () => chain,
+      rpc: async (_n: string, args: any) => (rpcs.push(args), ok),
+      auth: { getSession: async () => ({ data: { session: { user: { id: 'u9' } } } }) },
+      storage: { from: () => ({ upload: async (path: string) => (uploads.push(path), { error: null }) }) },
+    };
+    const api = fakeApi();
+    let online = false;
+    const { useStore } = createAppStore({ api, storage: new MemoryStore(), getSupabase: () => sb as any, isOnline: () => online, storageKey: 'p', readLocalFile: async () => new ArrayBuffer(8) });
+    const route = useStore.getState().newRoute({ name: 'P', start: { label: 'D', lat: 52.37, lng: 4.9 } });
+    await useStore.getState().importAddresses(route.id, [parseAddressLine('Kerkstraat 1, 1017 GB Amsterdam')]);
+    const stop = useStore.getState().routes[0].stops[0];
+    await useStore.getState().setStatus(route.id, stop.id, 'delivered', { photoUri: 'file:///docs/proofs/x.jpg' });
+    expect(uploads).toHaveLength(0);
+    expect(useStore.getState().pendingSync).toBeGreaterThan(0);
+    online = true;
+    await useStore.getState().flush();
+    expect(uploads[0]).toMatch(new RegExp(`^u9/${stop.id}-\\d+\\.jpg$`));
+    const proof = useStore.getState().routes[0].stops[0].proof!;
+    expect(proof.photoUri).toBe(`storage://proofs/${uploads[0]}`);
+    expect(rpcs.some((a) => a.p_patch?.proof?.photoUri === proof.photoUri)).toBe(true);
+    expect(useStore.getState().pendingSync).toBe(0);
+  });
+
   it('een nieuwe levering in een lopende route wordt gegeocodeerd en ingepland', async () => {
     const { useStore, routeId, api } = await setup();
     await useStore.getState().optimize(routeId);

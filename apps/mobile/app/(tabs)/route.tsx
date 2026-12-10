@@ -44,7 +44,7 @@ export default function RouteScreen() {
 
       {problems.map((p) => (
         <Card key={p.id} style={{ gap: 8, borderColor: 'rgba(245,158,11,0.4)' }}>
-          <Text style={{ color: colors.amber }}>{p.geocodeStatus === 'failed' ? 'Niet gevonden' : 'Controleer'}: “{p.rawAddress}”</Text>
+          <Text style={{ color: colors.amber }}>{p.geocodeError ? 'Geocoder niet bereikbaar — probeer opnieuw' : p.geocodeStatus === 'failed' ? 'Niet gevonden' : 'Controleer'}: “{p.rawAddress}”</Text>
           <FixRow onSubmit={(v) => run(() => regeocodeStop(route.id, p.id, parseAddressLine(v)))} onDelete={() => deleteStop(route.id, p.id)} initial={p.formattedAddress ?? p.rawAddress} />
         </Card>
       ))}

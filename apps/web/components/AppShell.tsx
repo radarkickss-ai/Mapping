@@ -7,7 +7,7 @@ import { api, type ServerConfig } from '@/lib/api';
 import { isSupabaseEnabled } from '@/lib/config';
 import { useStore } from '@/lib/store';
 import { supabase } from '@/lib/supabase';
-import { loadRemoteRoutes, subscribeRealtime } from '@/lib/sync';
+import { loadRemoteRoutes, loadRemoteSettings, subscribeRealtime } from '@/lib/sync';
 import { Logo } from './Logo';
 
 const NAV = [
@@ -47,8 +47,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       useStore.getState().setUser(data.session.user.id);
       await useStore.getState().flush(); // eerst lokale wijzigingen versturen
       try {
-        const remote = await loadRemoteRoutes();
+        const [remote, settings] = await Promise.all([loadRemoteRoutes(), loadRemoteSettings()]);
         if (remote) useStore.getState().setRoutes(remote);
+        if (settings && useStore.getState().pendingSync === 0) useStore.getState().setSettings(settings);
       } catch {
         /* offline: lokale kopie blijft bruikbaar */
       }
@@ -99,7 +100,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   if (isLogin) return <>{children}</>;
   if (!ready) return <div className="flex h-screen items-center justify-center text-white/50">Laden…</div>;
 
-  const active = (href: string) => (href === '/' ? pathname === '/' : pathname.startsWith(href));
+  const active = (href: string) => {
+    if (href === '/') return pathname === '/';
+    if (href === '/route') return pathname === '/route' || (pathname.startsWith('/routes/') && pathname !== '/routes/new');
+    return pathname.startsWith(href);
+  };
   return (
     <div className="flex min-h-screen">
       <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-r border-white/5 bg-navy-950/80 p-5 lg:flex">

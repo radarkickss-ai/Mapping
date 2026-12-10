@@ -16,7 +16,7 @@ export class MemoryStore implements KeyValueStore {
   async removeItem(k: string) { this.m.delete(k); }
 }
 
-export type MutationType = 'stop.update' | 'stop.insert' | 'stop.delete' | 'route.upsert' | 'route.patch' | 'route.delete' | 'event.insert';
+export type MutationType = 'stop.update' | 'stop.insert' | 'stop.delete' | 'route.upsert' | 'route.patch' | 'route.delete' | 'event.insert' | 'settings.upsert';
 
 export interface Mutation {
   id: string;
@@ -76,7 +76,7 @@ export class OfflineQueue {
   async enqueue(m: Omit<Mutation, 'id' | 'createdAt' | 'attempts'>): Promise<Mutation> {
     await this.load();
     // Coalesce: een nog niet verzonden update van dezelfde entiteit wordt samengevoegd.
-    if (m.type === 'stop.update' || m.type === 'route.upsert' || m.type === 'route.patch') {
+    if (m.type === 'stop.update' || m.type === 'route.upsert' || m.type === 'route.patch' || m.type === 'settings.upsert') {
       const existing = this.items.find((x) => x.type === m.type && x.entityId === m.entityId);
       if (existing) {
         existing.payload = { ...existing.payload, ...m.payload };

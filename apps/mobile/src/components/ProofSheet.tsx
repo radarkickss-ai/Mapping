@@ -2,7 +2,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { useRef, useState } from 'react';
 import { Image, PanResponder, Pressable, Text, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
-import { supabase } from '../lib/supabase';
+import { Directory, File, Paths } from 'expo-file-system';
 import { colors } from '../theme';
 import { Button, Input, s } from './ui';
 
@@ -53,15 +53,15 @@ export function ProofSheet({ stopId, value, onChange }: { stopId: string; value:
     const asset = res.assets[0];
     setUploading(true);
     try {
-      const sb = supabase();
-      if (sb) {
-        const { data: u } = await sb.auth.getUser();
-        const path = `${u.user?.id}/${stopId}-${Date.now()}.jpg`;
-        const body = await (await fetch(asset.uri)).arrayBuffer();
-        const { error } = await sb.storage.from('proofs').upload(path, body, { contentType: 'image/jpeg' });
-        if (!error) return onChange({ ...value, photoUri: `storage://proofs/${path}` });
-      }
-      onChange({ ...value, photoUri: asset.uri }); // offline: lokaal bestand, later handmatig te uploaden
+      // Kopie in de documentenmap: de cachemap kan door iOS worden opgeruimd vóór de upload.
+      // De app uploadt de foto automatisch zodra er verbinding is.
+      const dir = new Directory(Paths.document, 'proofs');
+      if (!dir.exists) dir.create({ intermediates: true });
+      const target = new File(dir, `${stopId}-${Date.now()}.jpg`);
+      new File(asset.uri).copy(target);
+      onChange({ ...value, photoUri: target.uri });
+    } catch {
+      onChange({ ...value, photoUri: asset.uri });
     } finally {
       setUploading(false);
     }
@@ -70,8 +70,7 @@ export function ProofSheet({ stopId, value, onChange }: { stopId: string; value:
   return (
     <View style={{ gap: 10 }}>
       <Button title={value.photoUri ? 'Foto vervangen' : 'Foto als afleverbewijs'} variant="secondary" onPress={takePhoto} loading={uploading} />
-      {value.photoUri && !value.photoUri.startsWith('storage://') && <Image source={{ uri: value.photoUri }} style={{ height: 120, borderRadius: 10 }} resizeMode="cover" />}
-      {value.photoUri?.startsWith('storage://') && <Text style={{ color: colors.neon }}>Foto geüpload ✓</Text>}
+      {value.photoUri && <Image source={{ uri: value.photoUri }} style={{ height: 120, borderRadius: 10 }} resizeMode="cover" />}
       <View style={s.row}>
         <Text style={[s.label, { flex: 1 }]}>Handtekening</Text>
         <Pressable onPress={() => { setPaths([]); onChange({ ...value, signatureDataUrl: undefined }); }}><Text style={s.muted}>Wissen</Text></Pressable>

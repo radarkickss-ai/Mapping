@@ -1,7 +1,6 @@
 'use client';
 import { Camera, Eraser } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { supabase } from '@/lib/supabase';
 
 export interface ProofValue {
   photoUri?: string;
@@ -32,22 +31,11 @@ export function ProofCapture({ stopId, onChange }: { stopId: string; onChange: (
 
   useEffect(() => onChange(value), [value, onChange]);
 
+  // Foto wordt gecomprimeerd lokaal bewaard; de app uploadt hem automatisch zodra er verbinding is.
   const onPhoto = async (f: File) => {
     setUploading(true);
     try {
-      const blob = await compress(f);
-      const sb = supabase();
-      if (sb && navigator.onLine) {
-        const { data: u } = await sb.auth.getUser();
-        const path = `${u.user?.id}/${stopId}-${Date.now()}.jpg`;
-        const { error } = await sb.storage.from('proofs').upload(path, blob, { contentType: 'image/jpeg' });
-        if (!error) {
-          setValue((v) => ({ ...v, photoUri: `storage://proofs/${path}` }));
-          return;
-        }
-      }
-      // Offline of lokale modus: lokaal bewaren (gecomprimeerd).
-      const dataUrl = await blobToDataUrl(blob);
+      const dataUrl = await blobToDataUrl(await compress(f));
       setValue((v) => ({ ...v, photoUri: dataUrl }));
     } finally {
       setUploading(false);
@@ -68,7 +56,6 @@ export function ProofCapture({ stopId, onChange }: { stopId: string; onChange: (
           <input type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => e.target.files?.[0] && onPhoto(e.target.files[0])} />
         </label>
         {value.photoUri?.startsWith('data:') && <img src={value.photoUri} alt="Afleverfoto" className="mt-2 max-h-40 rounded-lg" />}
-        {value.photoUri?.startsWith('storage://') && <p className="mt-1 text-xs text-neon-400">Foto geüpload ✓</p>}
       </div>
       <div>
         <div className="mb-1 flex items-center justify-between">
