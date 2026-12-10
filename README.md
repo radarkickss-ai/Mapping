@@ -30,6 +30,7 @@ Eén gedeelde backend en database, een iPhone-app (Expo / React Native) en een r
 |---|---|---|
 | A | Monorepo, huisstijl (marineblauw/zwart/felgroen), Supabase Auth (e-mail/wachtwoord, inloglink), lokale modus | ✅ |
 | B | Adresinvoer: één adres, 100+ plakken, CSV, Excel (.xlsx), tekst over 2 regels, bewerken/verwijderen, dubbele adressen, validatie, postcode/plaats-herkenning, notities en tijdvensters in de tekst | ✅ |
+| B | **Rittenlijst scannen**: foto's (max. 6 pagina's) van je papieren rittenlijst → adressen uitgelezen (Claude vision) → controleren → automatisch geocoderen, optimaliseren en plannen | ✅ |
 | B | Geocodering via PDOK (NL, gratis), Nominatim of Google, met cache (geheugen + database), deduplicatie, rate limiting en retries | ✅ |
 | C | Route-engine: echte rijtijd/afstand-matrices (OSRM, Google Routes met live verkeer, GraphHopper), drie modi (snelste/kortste/slimste), tijdvensters, pauzes, servicetijd, eindpunt | ✅ |
 | C | Optimizer: nearest neighbour + cheapest insertion + 2-opt (asymmetrisch, O(1)-delta) + Or-opt + Iterated Local Search; optioneel Google OR-Tools-service (VRP met tijdvensters) | ✅ |
@@ -37,7 +38,7 @@ Eén gedeelde backend en database, een iPhone-app (Expo / React Native) en een r
 | D | Interactieve kaart (Leaflet op web, Apple Maps op iOS), statuskleuren, genummerde stops, informatiekaart | ✅ |
 | D | Geïntegreerde navigatie: live GPS, rit + instructies (NL), ETA, resterende afstand, afwijkingsdetectie + herroutering, gesproken instructies, aankomstdetectie, automatisch naar volgende stop | ✅ |
 | D | Externe navigatie: Google Maps / Apple Maps deep links, voorkeursapp instelbaar | ✅ |
-| E | Leveringen: 7 statussen, grote AFGELEVERD-knop, foto, handtekening, ontvanger, opmerking, tijdstip | ✅ |
+| E | Leveringen: 7 statussen, grote AFGELEVERD-knop, foto, handtekening, ontvanger, opmerking, tijdstip; offline gemaakte foto's worden automatisch geüpload zodra er verbinding is | ✅ |
 | E | Live herberekening met route-locking (afgerond blijft afgerond, huidige bestemming blijft eerst, vastgezette stops behouden hun volgorde) | ✅ |
 | E | Realtime dashboard + dag/week/maand-statistieken | ✅ |
 | F | Offline: lokale opslag, wachtrij met samenvoegen, synchronisatie bij herstel, conflictoplossing (afgeleverd wint, last-write-wins, notities samenvoegen) + DB-trigger die afgeronde leveringen beschermt | ✅ |
@@ -123,7 +124,8 @@ Zonder enige configuratie start alles in **lokale mockmodus**: geen login, gegev
 | `GRAPHHOPPER_API_KEY`, `GRAPHHOPPER_URL` | bij graphhopper | Cloud of self-hosted. |
 | `NOMINATIM_URL`, `NOMINATIM_USER_AGENT` | bij nominatim | Eigen User-Agent met contactgegevens is verplicht. |
 | `OPTIMIZER_SERVICE_URL`, `OPTIMIZER_SERVICE_TOKEN` | optioneel | OR-Tools-service; bij uitval valt de API automatisch terug op de ingebouwde solver. |
-| `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` | optioneel | Laat de assistent antwoorden natuurlijker formuleren (standaard `claude-opus-5-5`, lage effort). Zonder key werkt de assistent volledig regelgebaseerd. |
+| `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` | voor foto-scan | Nodig voor **rittenlijst scannen** (Claude vision) en optioneel voor natuurlijker geformuleerde assistent-antwoorden (standaard `claude-opus-5-5`). Zonder key: scan-knop geeft een duidelijke melding, assistent werkt regelgebaseerd. |
+| `ANTHROPIC_SCAN_MODEL` | optioneel | Ander model alleen voor de foto-scan. |
 | `NEXT_PUBLIC_MAP_TILE_URL`, `NEXT_PUBLIC_MAP_ATTRIBUTION` | optioneel | Kaarttegels (standaard CARTO dark). |
 | `ALLOW_LOCAL_MODE` | nee | Alleen voor lokaal testen van een productiebuild zónder Supabase. In productie nooit zetten. |
 
@@ -174,6 +176,16 @@ Resultaten met lage zekerheid worden als **“controleren”** gemarkeerd en vó
 
 Wegafsluitingen worden meegenomen voor zover de provider ze levert (Google: ja; OSRM/GraphHopper: alleen als je eigen kaartdata ze bevat).
 
+### Rittenlijst scannen (foto → route)
+
+Op het scherm **Adressen** (web: tab *Foto scannen*, iPhone: knop *📷 Scan rittenlijst*) maak je één of meer foto's van je papieren rittenlijst.
+De server (`/api/scan`) stuurt de foto's naar Claude, met de instructie om alleen af te lezen wat er staat; het antwoord komt als gestructureerde JSON
+(straat, huisnummer, postcode, plaats, notities, tijdvensters). Twijfelachtig gelezen adressen worden gemarkeerd, onleesbare regels apart getoond.
+Je controleert/verbetert de lijst (tik op een adres om het aan te passen) en met **Plan mijn route** wordt alles gegeocodeerd, geoptimaliseerd en ingepland.
+
+Privacy: de foto's (incl. eventuele klantnamen op de lijst) worden voor het uitlezen naar de Anthropic API gestuurd; ze worden niet in SwiftRoute opgeslagen.
+Kosten: één API-aanroep per scan (alle pagina's samen).
+
 ### Smart Delivery AI
 
 De feiten (resterende stops, tijden, clusters, besparing, tips) worden altijd deterministisch uit de routegegevens berekend (`packages/core/src/assistant`). Met `ANTHROPIC_API_KEY` herformuleert Claude het antwoord, met de instructie uitsluitend de meegegeven feiten te gebruiken; bij een fout of weigering valt de server terug op het regelgebaseerde antwoord. De AI verzint nooit reistijden of verkeer.
@@ -193,6 +205,9 @@ python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 ```
 
 Lokale Supabase (optioneel): `npx supabase start` en gebruik de getoonde URL/keys.
+
+Integratietest tegen de echte PDOK en OSRM (vereist internet): `REAL_NETWORK=1 pnpm --filter @swiftroute/core test`.
+Achter een bedrijfsproxy: Node's `fetch` gebruikt `HTTPS_PROXY` alleen met `NODE_USE_ENV_PROXY=1`.
 
 ## iOS-build
 
@@ -247,7 +262,9 @@ Rechten (Nederlandse teksten) staan in `app.config.ts`: locatie (tijdens gebruik
 | **Databasebeveiliging**: RLS-isolatie tussen gebruikers, vervalste `user_id`, RPC-concurrency, PostGIS, triggers | `supabase/tests/10_rls_test.sql` | `DATABASE_URL=… ./supabase/tests/run.sh` (PostgreSQL + PostGIS) |
 | Authenticatie API (401 zonder sessie, 503 zonder config in productie), invoervalidatie | `apps/web/lib/server/auth.ts`, `apps/web/test` | `pnpm --filter @swiftroute/web test` |
 | End-to-end web (login lokale modus, 60+ adressen plakken, duplicaten, optimaliseren, navigeren, afvinken, dashboard, assistent, mobiel viewport) | `apps/web/e2e/smoke.mjs` | `ALLOW_LOCAL_MODE=true pnpm --filter @swiftroute/web start` + `BASE_URL=http://localhost:3000 node apps/web/e2e/smoke.mjs` |
-| OR-Tools-solver + HTTP | `services/optimizer/tests` | `pytest -q` |
+| OR-Tools-solver (incl. tijdvensters, pauzes, route-locking) + HTTP | `services/optimizer/tests` | `pytest -q` |
+| Rittenlijst-scan: omzetting, onzeker-markering, duplicaten over pagina's | `packages/core/test/scan.test.ts` + e2e stap `10-rittenlijst-scan` | idem |
+| Echte PDOK + OSRM (optioneel) | `packages/core/test/real-network.test.ts` | `REAL_NETWORK=1 pnpm --filter @swiftroute/core test` |
 
 **Handmatig op echte apparaten:** iPhone via de development build (GPS-navigatie buiten, offline afvinken in vliegtuigmodus en daarna synchronisatie, camera/handtekening, Apple/Google Maps-links); web in Safari/Chrome op desktop en mobiel.
 
@@ -255,11 +272,11 @@ Rechten (Nederlandse teksten) staan in `app.config.ts`: locatie (tijdens gebruik
 
 Eerlijk over wat (nog) niet kan:
 
-- **Internet vereist** voor geocoderen, (her)optimaliseren, rit-instructies en live verkeer. Offline kun je de opgeslagen route volgen, statussen wijzigen, notities/handtekeningen vastleggen; dit wordt later gesynchroniseerd. Offline gemaakte foto's worden lokaal bewaard (URI) en niet automatisch alsnog geüpload.
+- **Internet vereist** voor geocoderen, foto-scan, (her)optimaliseren, rit-instructies en live verkeer. Offline kun je de opgeslagen route volgen, statussen wijzigen en afleverbewijs vastleggen; alles (ook foto's) wordt gesynchroniseerd zodra er weer verbinding is.
+- **Foto-scan** hangt af van de leesbaarheid van de foto; controleer gemarkeerde adressen altijd. Zonder `ANTHROPIC_API_KEY` is de scan uitgeschakeld.
 - **Live verkeer** alleen met Google Routes. OSRM/GraphHopper gebruiken het wegennet zonder actuele drukte; de app toont dat als waarschuwing.
-- **Pauzes** worden in de planning en ETA's verwerkt; de OR-Tools-service optimaliseert de volgorde zonder pauzemodel (de tijdsimulatie daarna verwerkt ze wel).
 - **Voertuigbeperkingen** (hoogte/gewicht) worden alleen doorgegeven aan providers die profielen ondersteunen (GraphHopper `small_truck`/`truck`; Google: tol/snelweg vermijden).
-- **Achtergrondlocatie** (navigatie met vergrendeld scherm) is niet ingeschakeld; navigatie werkt terwijl de app op de voorgrond staat. Voor turn-by-turn met scherm uit kun je de externe navigatieknop gebruiken.
+- **Achtergrondlocatie** (navigatie met vergrendeld scherm) is niet ingeschakeld; het scherm blijft tijdens navigatie wel aan. Voor turn-by-turn met scherm uit kun je de externe navigatieknop gebruiken.
 - **Gesproken instructies** gebruiken de spraakfunctie van het toestel/browser (Nederlandse stem moet beschikbaar zijn).
 - **Meerdere chauffeurs**: het datamodel (`drivers`, `driver_id`) is voorbereid; de solver plant nu één voertuig per route.
 - **Rate limiting** is in-memory per serverinstantie.
