@@ -2,6 +2,7 @@ import { formatClock, nextStop, routeProgress, statusLabel, type DeliveryStatus,
 import { useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { ProofSheet, type Proof } from '../../src/components/ProofSheet';
+import { ProofView } from '../../src/components/ProofView';
 import { Button, Card, Note, ProgressBar, Screen, Segmented, StatusBadge, s } from '../../src/components/ui';
 import { useRoute, useStore } from '../../src/lib/store';
 import { colors } from '../../src/theme';
@@ -57,6 +58,14 @@ export default function Deliveries() {
           </View>
           <Pressable onPress={() => setShowProof((v) => !v)}><Text style={{ color: colors.neon }}>{showProof ? '▾' : '▸'} Afleverbewijs (optioneel)</Text></Pressable>
           {showProof && <ProofSheet key={current.id} stopId={current.id} value={proof} onChange={setProof} />}
+        </Card>
+      )}
+      {current && !['pending', 'en_route', 'retry'].includes(current.status) && (
+        <Card style={{ gap: 8 }}>
+          <Text style={s.label}>#{current.sequence}{current.completedAt ? ` · afgerond om ${formatClock(current.completedAt)}` : ''}</Text>
+          <Text style={s.h2}>{current.formattedAddress ?? current.rawAddress}</Text>
+          <StatusBadge status={current.status} />
+          <ProofView stop={current} />
         </Card>
       )}
       <Segmented value={filter} options={[['open', 'Open'], ['done', 'Afgeleverd'], ['failed', 'Mislukt']]} onChange={setFilter} />

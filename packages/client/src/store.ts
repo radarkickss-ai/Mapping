@@ -6,6 +6,7 @@ import {
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import type { Api } from './api';
+import { isLocalPhoto, readLocalFile, uploadProofPhoto } from './proofs';
 import { makeSender } from './sync';
 
 export interface StoreDeps {
@@ -15,6 +16,8 @@ export interface StoreDeps {
   getSupabase: () => SupabaseClient | null;
   isOnline: () => boolean;
   storageKey: string;
+  /** Platform-specifiek lezen van een lokale foto (standaard via fetch). */
+  readLocalFile?: (uri: string) => Promise<ArrayBuffer>;
 }
 
 export interface AppState {
@@ -186,6 +189,26 @@ export function createAppStore(deps: StoreDeps) {
           setSettings: (settings) => set({ settings }),
   
           flush: async () => {
+            /** Afleverfoto's die offline zijn gemaakt alsnog uploaden en het bewijs bijwerken. */
+            const uploadPendingProofs = async () => {
+              const sb = deps.getSupabase();
+              if (!sb) return;
+              for (const route of get().routes)
+                for (const stop of route.stops) {
+                  const uri = stop.proof?.photoUri;
+                  if (!isLocalPhoto(uri)) continue;
+                  try {
+                    const remote = await uploadProofPhoto(sb, stop, uri, deps.readLocalFile ?? readLocalFile);
+                    const current = get().routes.find((r) => r.id === route.id);
+                    if (!current) continue;
+                    const proof = { ...stop.proof!, photoUri: remote };
+                    get().upsertRouteLocal({ ...current, stops: current.stops.map((x) => (x.id === stop.id ? { ...x, proof } : x)) });
+                    await offlineQueue.enqueue({ type: 'stop.update', entityId: stop.id, baseVersion: stop.serverVersion, payload: { proof } });
+                  } catch {
+                    /* volgende keer opnieuw */
+                  }
+                }
+            };
             const sender = makeSender(deps.getSupabase());
             if (!sender) {
               // Lokale modus: niets te synchroniseren, wachtrij leegmaken.
@@ -197,8 +220,10 @@ export function createAppStore(deps: StoreDeps) {
               set({ pendingSync: offlineQueue.size });
               return;
             }
+            await uploadPendingProofs();
             const r = await offlineQueue.flush(sender.send, sender.resolve);
-            set({ pendingSync: r.remaining, lastSyncError: r.failed ? 'Synchronisatie mislukt; wordt automatisch opnieuw geprobeerd.' : undefined });
+            const stillLocal = get().routes.some((rt) => rt.stops.some((st) => isLocalPhoto(st.proof?.photoUri)));
+            set({ pendingSync: r.remaining + (stillLocal ? 1 : 0), lastSyncError: r.failed ? 'Synchronisatie mislukt; wordt automatisch opnieuw geprobeerd.' : undefined });
           },
         };
       },

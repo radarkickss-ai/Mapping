@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useCallback, useState } from 'react';
 import { ExternalNavButtons } from '@/components/ExternalNav';
 import { ProofCapture, type ProofValue } from '@/components/ProofCapture';
+import { ProofView } from '@/components/ProofView';
 import { Empty, ErrorNote, PageHeader, ProgressBar, StatusBadge } from '@/components/ui';
 import { useRoute, useStore } from '@/lib/store';
 
@@ -71,6 +72,15 @@ export default function DeliveriesPage() {
             <summary className="cursor-pointer text-sm font-medium text-white/70">Afleverbewijs toevoegen (optioneel)</summary>
             <div className="mt-3"><ProofCapture key={current.id} stopId={current.id} onChange={onProof} /></div>
           </details>
+        </div>
+      )}
+
+      {current && !['pending', 'en_route', 'retry'].includes(current.status) && (
+        <div className="card mb-6 space-y-3 p-5">
+          <div className="text-xs uppercase tracking-wide text-white/40">#{current.sequence} · {current.completedAt ? `afgerond om ${formatClock(current.completedAt)}` : ''}</div>
+          <div className="text-xl font-bold">{current.formattedAddress ?? current.rawAddress}</div>
+          <StatusBadge status={current.status} />
+          <ProofView stop={current} />
         </div>
       )}
 
