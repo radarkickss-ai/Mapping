@@ -72,3 +72,17 @@ def test_http_and_validation():
     bad["n"] = 9
     assert client.post("/solve", json=bad).status_code == 422
     assert client.get("/health").json() == {"ok": True}
+
+
+def test_breaks_with_time_windows():
+    p = make_problem(15, seed=7, timeLimitMs=1000)
+    p.windows[3] = [0, 7200]
+    r = solve(Problem(**{**p.model_dump(), "breaks": [{"afterSec": 1800, "durationSec": 1800}]}))
+    assert sorted(r["order"]) == list(range(1, 16))
+    assert r["status"] == "ok"
+
+
+def test_breaks_without_windows():
+    p = make_problem(10, seed=2)
+    r = solve(Problem(**{**p.model_dump(), "breaks": [{"afterSec": 600, "durationSec": 900}]}))
+    assert sorted(r["order"]) == list(range(1, 11))

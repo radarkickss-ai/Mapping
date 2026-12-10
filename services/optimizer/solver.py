@@ -7,7 +7,7 @@ Lost het enkel-voertuig routeprobleem op met Google OR-Tools (Vehicle Routing Pr
   * servicetijd per stop
   * vaste prefix (route-locking): huidige bestemming + handmatig vastgezette stops
   * open route (geen eindpunt) of vast eindpunt
-Pauzes worden door de TypeScript-planner in de tijdsimulatie verwerkt.
+  * pauzes (break-intervallen in de tijdsdimensie)
 """
 from __future__ import annotations
 
@@ -86,7 +86,8 @@ def solve(p: Problem) -> dict:
     routing.SetArcCostEvaluatorOfAllVehicles(cost_idx)
 
     has_windows = any(w is not None for w in p.windows)
-    if has_windows:
+    breaks = [b for b in p.breaks if b.durationSec > 0]
+    if has_windows or breaks:
         def time_cb(fi: int, ti: int) -> int:
             a, b = real(manager.IndexToNode(fi)), real(manager.IndexToNode(ti))
             if a is None or b is None:
@@ -105,8 +106,21 @@ def solve(p: Problem) -> dict:
             lo = max(0, int(w[0]))
             time.CumulVar(idx).SetMin(lo)
             time.SetCumulVarSoftUpperBound(idx, max(lo, int(w[1])), LATE_PENALTY * SCALE)
-        if p.mode != "shortest":
+        if p.mode != "shortest" and has_windows:
             time.SetSpanCostCoefficientForAllVehicles(SCALE)  # wachten telt mee
+        if breaks:
+            # Pauze na `afterSec` werktijd; tijdens servicetijd aan de deur kan geen pauze vallen.
+            solver = routing.solver()
+            intervals = [
+                solver.FixedDurationIntervalVar(max(0, int(b.afterSec)), horizon, int(b.durationSec), False, f"pauze_{i}")
+                for i, b in enumerate(breaks)
+            ]
+            visit_transit = [0] * routing.Size()
+            for idx in range(routing.Size()):
+                node = real(manager.IndexToNode(idx))
+                if node is not None and node < len(p.serviceSec):
+                    visit_transit[idx] = int(p.serviceSec[node])
+            time.SetBreakIntervalsOfVehicle(intervals, 0, visit_transit)
 
     # Route-locking: de vaste prefix ligt in volgorde vast.
     prefix = [x for x in p.fixedPrefix if 1 <= x <= p.n]
