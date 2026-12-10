@@ -96,6 +96,20 @@ describe('app-store (gedeeld door web en iOS)', () => {
     expect(writes).toContain('rpc');
   });
 
+  it('instellingen worden naar user_settings gesynchroniseerd met de user_id van de sessie', async () => {
+    const upserts: any[] = [];
+    const ok = { error: null, data: { ok: true } };
+    const chain: any = { upsert: async (row: any, opts?: any) => (upserts.push({ row, opts }), ok), update: () => ({ eq: async () => ok }), delete: () => chain, eq: () => chain, not: async () => ok, then: (r: any) => r(ok) };
+    const sb = { from: () => chain, rpc: async () => ok, auth: { getSession: async () => ({ data: { session: { user: { id: 'user-123' } } } }) } };
+    const { useStore } = await setup(true, sb);
+    useStore.getState().updateSettings({ preferredNavigation: 'google', defaultServiceTimeSec: 120 });
+    await new Promise((r) => setTimeout(r, 20));
+    await useStore.getState().flush();
+    const settingsUpsert = upserts.find((u) => u.opts?.onConflict === 'user_id');
+    expect(settingsUpsert?.row).toMatchObject({ user_id: 'user-123', preferred_navigation: 'google', default_service_time_sec: 120 });
+    expect(useStore.getState().pendingSync).toBe(0);
+  });
+
   it('een nieuwe levering in een lopende route wordt gegeocodeerd en ingepland', async () => {
     const { useStore, routeId, api } = await setup();
     await useStore.getState().optimize(routeId);

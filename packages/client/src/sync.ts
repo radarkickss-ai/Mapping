@@ -1,6 +1,6 @@
-import { resolveStopConflict, type ConflictResolver, type Mutation, type Route, type Stop, type SyncOutcome } from '@swiftroute/core';
+import { resolveStopConflict, type ConflictResolver, type Mutation, type Route, type Stop, type SyncOutcome, type UserSettings } from '@swiftroute/core';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { routeToRow, rowToRoute, rowToStop, stopPatchToRpc, stopToRow } from './db';
+import { routeToRow, rowToRoute, rowToSettings, rowToStop, settingsToRow, stopPatchToRpc, stopToRow } from './db';
 
 const isNetworkError = (e: unknown) => e instanceof TypeError || /fetch|network/i.test(String((e as Error)?.message));
 
@@ -28,6 +28,13 @@ export function makeSender(sb: SupabaseClient | null): { send: (m: Mutation) => 
             if (e3) return { ok: false, retryable: true, error: e3.message };
           }
           return { ok: true };
+        }
+        case 'settings.upsert': {
+          const { data: auth } = await sb.auth.getSession();
+          const uid = auth.session?.user.id;
+          if (!uid) return { ok: false, retryable: true, error: 'Niet ingelogd' };
+          const { error } = await sb.from('user_settings').upsert(settingsToRow(m.payload as unknown as UserSettings, uid), { onConflict: 'user_id' });
+          return error ? { ok: false, retryable: !error.code?.startsWith('42'), error: error.message } : { ok: true };
         }
         case 'route.patch': {
           const { error } = await sb.from('routes').update(m.payload).eq('id', m.entityId);
@@ -92,4 +99,12 @@ export function subscribeRealtime(sb: SupabaseClient | null, onStop: (s: Stop) =
   return () => {
     void sb.removeChannel(channel);
   };
+}
+
+/** Instellingen van de ingelogde gebruiker (aangemaakt bij registratie door de database-trigger). */
+export async function loadRemoteSettings(sb: SupabaseClient | null): Promise<UserSettings | null> {
+  if (!sb) return null;
+  const { data, error } = await sb.from('user_settings').select('*').maybeSingle();
+  if (error) throw new Error(error.message);
+  return data ? rowToSettings(data) : null;
 }

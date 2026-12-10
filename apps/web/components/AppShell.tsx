@@ -7,7 +7,7 @@ import { api, type ServerConfig } from '@/lib/api';
 import { isSupabaseEnabled } from '@/lib/config';
 import { useStore } from '@/lib/store';
 import { supabase } from '@/lib/supabase';
-import { loadRemoteRoutes, subscribeRealtime } from '@/lib/sync';
+import { loadRemoteRoutes, loadRemoteSettings, subscribeRealtime } from '@/lib/sync';
 import { Logo } from './Logo';
 
 const NAV = [
@@ -47,8 +47,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       useStore.getState().setUser(data.session.user.id);
       await useStore.getState().flush(); // eerst lokale wijzigingen versturen
       try {
-        const remote = await loadRemoteRoutes();
+        const [remote, settings] = await Promise.all([loadRemoteRoutes(), loadRemoteSettings()]);
         if (remote) useStore.getState().setRoutes(remote);
+        if (settings && useStore.getState().pendingSync === 0) useStore.getState().setSettings(settings);
       } catch {
         /* offline: lokale kopie blijft bruikbaar */
       }

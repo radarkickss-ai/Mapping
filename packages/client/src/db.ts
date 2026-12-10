@@ -1,4 +1,4 @@
-import type { Route, Stop } from '@swiftroute/core';
+import { DEFAULT_SETTINGS, type Route, type Stop, type UserSettings } from '@swiftroute/core';
 
 /** Omzetting tussen het domeinmodel en de databaserijen (snake_case, PostGIS). */
 const point = (p?: { lat: number; lng: number }) => (p ? `SRID=4326;POINT(${p.lng} ${p.lat})` : null);
@@ -156,4 +156,37 @@ export function stopPatchToRpc(p: Partial<Stop>) {
   if ('eta' in p) out.estimated_arrival = p.eta ?? null;
   if (p.locked !== undefined) out.locked = p.locked;
   return out;
+}
+
+/** Instellingen ↔ user_settings-rij. */
+export function settingsToRow(s: UserSettings, userId: string) {
+  return {
+    user_id: userId,
+    preferred_navigation: s.preferredNavigation,
+    default_optimization_mode: s.defaultOptimizationMode,
+    default_start_location: point(s.defaultStart),
+    default_start_label: s.defaultStart?.label ?? null,
+    default_service_time_sec: s.defaultServiceTimeSec,
+    voice_guidance: s.voiceGuidance,
+    auto_advance: s.autoAdvance,
+    language: s.language,
+    vehicle: s.vehicle,
+    breaks: s.breaks,
+  };
+}
+
+export function rowToSettings(r: Row): UserSettings {
+  const start = parsePoint(r.default_start_location);
+  return {
+    ...DEFAULT_SETTINGS,
+    preferredNavigation: r.preferred_navigation ?? DEFAULT_SETTINGS.preferredNavigation,
+    defaultOptimizationMode: r.default_optimization_mode ?? DEFAULT_SETTINGS.defaultOptimizationMode,
+    defaultStart: start ? { ...start, label: r.default_start_label ?? 'Start' } : undefined,
+    defaultServiceTimeSec: r.default_service_time_sec ?? DEFAULT_SETTINGS.defaultServiceTimeSec,
+    voiceGuidance: r.voice_guidance ?? DEFAULT_SETTINGS.voiceGuidance,
+    autoAdvance: r.auto_advance ?? DEFAULT_SETTINGS.autoAdvance,
+    language: r.language === 'en' ? 'en' : 'nl',
+    vehicle: r.vehicle ?? DEFAULT_SETTINGS.vehicle,
+    breaks: Array.isArray(r.breaks) ? r.breaks : DEFAULT_SETTINGS.breaks,
+  };
 }

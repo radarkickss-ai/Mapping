@@ -44,6 +44,8 @@ export interface AppState {
   reoptimize(routeId: string, origin?: { lat: number; lng: number }): Promise<void>;
   setStatus(routeId: string, stopId: string, status: DeliveryStatus, proof?: Omit<ProofOfDelivery, 'capturedAt'>): Promise<void>;
   updateSettings(patch: Partial<UserSettings>): void;
+  /** Instellingen van de server overnemen (zonder terug te synchroniseren). */
+  setSettings(settings: UserSettings): void;
   flush(): Promise<void>;
 }
 
@@ -177,7 +179,11 @@ export function createAppStore(deps: StoreDeps) {
             }
           },
   
-          updateSettings: (patch) => set((s) => ({ settings: { ...s.settings, ...patch } })),
+          updateSettings: (patch) => {
+            set((s) => ({ settings: { ...s.settings, ...patch } }));
+            void offlineQueue.enqueue({ type: 'settings.upsert', entityId: 'me', payload: get().settings as unknown as Record<string, unknown> }).then(() => get().flush());
+          },
+          setSettings: (settings) => set({ settings }),
   
           flush: async () => {
             const sender = makeSender(deps.getSupabase());

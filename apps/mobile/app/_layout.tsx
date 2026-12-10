@@ -4,7 +4,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { loadRemoteRoutes, subscribeRealtime } from '@swiftroute/client';
+import { loadRemoteRoutes, loadRemoteSettings, subscribeRealtime } from '@swiftroute/client';
 import { useStore } from '../src/lib/store';
 import { supabase } from '../src/lib/supabase';
 import { colors } from '../src/theme';
@@ -27,8 +27,9 @@ export default function RootLayout() {
       useStore.getState().setUser(userId);
       await useStore.getState().flush();
       try {
-        const remote = await loadRemoteRoutes(sb);
+        const [remote, settings] = await Promise.all([loadRemoteRoutes(sb), loadRemoteSettings(sb)]);
         if (remote && useStore.getState().pendingSync === 0) useStore.getState().setRoutes(remote);
+        if (settings && useStore.getState().pendingSync === 0) useStore.getState().setSettings(settings);
       } catch {
         /* offline: lokale kopie blijft bruikbaar */
       }
