@@ -3,14 +3,26 @@ import {
   dedupeAddresses, findDuplicates, formatAddress, modeLabel, parseAddressLine, parseCsvAddresses, rowsToAddresses, splitAddressText, validateAddress,
   type OptimizationMode, type ParsedAddress,
 } from '@swiftroute/core';
-import { ClipboardPaste, FileSpreadsheet, Locate, MapPin, Pencil, Plus, Trash2, Upload } from 'lucide-react';
+import { Camera, ClipboardPaste, FileSpreadsheet, Locate, MapPin, Pencil, Plus, Trash2, Upload, X } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useMemo, useRef, useState } from 'react';
 import { ErrorNote, PageHeader } from '@/components/ui';
 import { api } from '@/lib/api';
 import { useStore } from '@/lib/store';
 
-type Tab = 'paste' | 'file' | 'single';
+type Tab = 'scan' | 'paste' | 'file' | 'single';
+
+/** Verklein een foto tot max. 2000 px (leesbaar voor tekst, klein genoeg voor upload). */
+async function toJpegBase64(file: File, max = 2000): Promise<{ mediaType: 'image/jpeg'; data: string; preview: string }> {
+  const img = await createImageBitmap(file);
+  const scale = Math.min(1, max / Math.max(img.width, img.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(img.width * scale);
+  canvas.height = Math.round(img.height * scale);
+  canvas.getContext('2d')!.drawImage(img, 0, 0, canvas.width, canvas.height);
+  const url = canvas.toDataURL('image/jpeg', 0.85);
+  return { mediaType: 'image/jpeg', data: url.split(',')[1], preview: url };
+}
 
 const EXAMPLE = `Damrak 1, 1012 LG Amsterdam
 Coolsingel 40, 3011 AD Rotterdam
@@ -21,7 +33,13 @@ export default function NewRoutePage() {
   const settings = useStore((s) => s.settings);
   const newRoute = useStore((s) => s.newRoute);
   const importAddresses = useStore((s) => s.importAddresses);
-  const [tab, setTab] = useState<Tab>('paste');
+  const optimize = useStore((s) => s.optimize);
+  const [tab, setTab] = useState<Tab>('scan');
+  const [photos, setPhotos] = useState<{ mediaType: 'image/jpeg'; data: string; preview: string }[]>([]);
+  const [scanning, setScanning] = useState(false);
+  const [unreadable, setUnreadable] = useState<string[]>([]);
+  const [autoPlan, setAutoPlan] = useState(true);
+  const photoRef = useRef<HTMLInputElement>(null);
   const [text, setText] = useState('');
   const [single, setSingle] = useState('');
   const [list, setList] = useState<ParsedAddress[]>([]);
@@ -73,6 +91,32 @@ export default function NewRoutePage() {
     }
   };
 
+  const addPhotos = async (files: FileList) => {
+    setError(null);
+    try {
+      const next = await Promise.all(Array.from(files).slice(0, 6 - photos.length).map((f) => toJpegBase64(f)));
+      setPhotos((p) => [...p, ...next].slice(0, 6));
+    } catch {
+      setError('Foto kon niet worden gelezen. Probeer een JPEG- of PNG-foto.');
+    }
+  };
+
+  const scan = async () => {
+    setError(null);
+    setScanning(true);
+    try {
+      const r = await api.scan(photos.map(({ mediaType, data }) => ({ mediaType, data })));
+      if (!r.addresses.length) setError('Er zijn geen adressen gevonden op de foto. Maak een scherpere foto met de hele lijst in beeld.');
+      add(r.addresses);
+      setUnreadable(r.unreadable);
+      setPhotos([]);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setScanning(false);
+    }
+  };
+
   const locateStart = () => {
     navigator.geolocation.getCurrentPosition(
       (p) => {
@@ -104,6 +148,10 @@ export default function NewRoutePage() {
       st.setHours(h, m, 0, 0);
       const route = newRoute({ name, mode, start: startPlace, startTime: st.toISOString() });
       const { failed, mock } = await importAddresses(route.id, list, (d, t) => setProgress(`${d}/${t} adressen gegeocodeerd`));
+      if (autoPlan) {
+        setProgress('Route optimaliseren…');
+        await optimize(route.id, mode);
+      }
       setProgress(null);
       router.push(`/routes/${route.id}?imported=${list.length}&failed=${failed}${mock ? '&mock=1' : ''}`);
     } catch (e) {
@@ -118,13 +166,45 @@ export default function NewRoutePage() {
       <div className="grid gap-6 lg:grid-cols-[1fr_340px]">
         <div className="space-y-4">
           <div className="card p-4">
-            <div className="mb-4 grid grid-cols-3 gap-1 rounded-xl bg-white/5 p-1 text-sm">
-              {([['paste', 'Plakken', ClipboardPaste], ['file', 'Excel / CSV', FileSpreadsheet], ['single', 'Eén adres', MapPin]] as const).map(([k, l, Icon]) => (
+            <div className="mb-4 grid grid-cols-2 gap-1 rounded-xl bg-white/5 p-1 text-sm sm:grid-cols-4">
+              {([['scan', 'Foto scannen', Camera], ['paste', 'Plakken', ClipboardPaste], ['file', 'Excel / CSV', FileSpreadsheet], ['single', 'Eén adres', MapPin]] as const).map(([k, l, Icon]) => (
                 <button key={k} onClick={() => setTab(k)} className={`flex items-center justify-center gap-2 rounded-lg py-2 ${tab === k ? 'bg-neon-500 font-semibold text-ink-900' : 'text-white/60'}`}>
                   <Icon size={16} /> {l}
                 </button>
               ))}
             </div>
+            {tab === 'scan' && (
+              <div className="space-y-3">
+                <p className="text-sm text-white/60">
+                  Maak een foto van je papieren rittenlijst (meerdere pagina’s mogen, max. 6). SwiftRoute leest de adressen uit; jij controleert ze, daarna wordt de route automatisch gepland.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {photos.map((p, i) => (
+                    <div key={i} className="relative">
+                      <img src={p.preview} alt={`Pagina ${i + 1}`} className="h-28 w-20 rounded-lg object-cover" />
+                      <button className="absolute -right-2 -top-2 rounded-full bg-ink-900 p-1 text-white/70" onClick={() => setPhotos((x) => x.filter((_, j) => j !== i))} aria-label="Verwijder foto"><X size={14} /></button>
+                      <span className="absolute bottom-1 left-1 rounded bg-black/60 px-1 text-[10px]">p. {i + 1}</span>
+                    </div>
+                  ))}
+                  {photos.length < 6 && (
+                    <button className="flex h-28 w-20 flex-col items-center justify-center gap-1 rounded-lg border-2 border-dashed border-white/15 text-xs text-white/50" onClick={() => photoRef.current?.click()}>
+                      <Camera size={20} /> {photos.length ? 'Pagina +' : 'Foto'}
+                    </button>
+                  )}
+                  <input ref={photoRef} type="file" accept="image/*" capture="environment" multiple className="hidden" onChange={(e) => { if (e.target.files?.length) void addPhotos(e.target.files); e.target.value = ''; }} />
+                </div>
+                <button className="btn-primary" disabled={!photos.length || scanning} onClick={scan}>
+                  <Camera size={18} /> {scanning ? 'Adressen uitlezen…' : `Lees adressen uit${photos.length ? ` (${photos.length} foto${photos.length > 1 ? '’s' : ''})` : ''}`}
+                </button>
+                <p className="text-xs text-white/40">Tip: leg de lijst plat, goed belicht en recht in beeld. Onzeker gelezen adressen worden gemarkeerd.</p>
+                {unreadable.length > 0 && (
+                  <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-200">
+                    Niet leesbaar ({unreadable.length}) — voeg deze handmatig toe:
+                    <ul className="mt-1 list-disc pl-5">{unreadable.map((u, i) => <li key={i}>{u}</li>)}</ul>
+                  </div>
+                )}
+              </div>
+            )}
             {tab === 'paste' && (
               <div className="space-y-3">
                 <textarea className="input min-h-48 font-mono text-sm" placeholder={`Eén adres per regel, bijvoorbeeld:\n${EXAMPLE}`} value={text} onChange={(e) => setText(e.target.value)} />
@@ -227,10 +307,14 @@ export default function NewRoutePage() {
                 ))}
               </div>
             </div>
+            <label className="flex items-center gap-2 text-sm text-white/70">
+              <input type="checkbox" className="h-4 w-4 accent-[#1ff28a]" checked={autoPlan} onChange={(e) => setAutoPlan(e.target.checked)} />
+              Route direct optimaliseren en plannen
+            </label>
             <ErrorNote error={error} />
             {progress && <div className="text-sm text-neon-400">{progress}</div>}
             <button className="btn-primary w-full text-lg" disabled={!list.length || !!progress} onClick={submit}>
-              <MapPin size={20} /> Controleer & geocodeer {list.length > 0 && `(${list.length})`}
+              <MapPin size={20} /> {autoPlan ? 'Plan mijn route' : 'Controleer & geocodeer'} {list.length > 0 && `(${list.length})`}
             </button>
             {errorCount > 0 && <p className="text-xs text-amber-300">Onvolledige adressen worden toch geprobeerd; mislukte adressen kun je daarna corrigeren.</p>}
           </div>

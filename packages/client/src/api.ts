@@ -14,6 +14,7 @@ export interface ServerConfig {
   trafficAware: boolean;
   orTools: boolean;
   assistantLlm: boolean;
+  photoScan?: boolean;
   configError: string | null;
 }
 
@@ -77,6 +78,9 @@ export function createApi(opts: { baseUrl: string; getAccessToken: () => Promise
       call<OptimizeReply>('/api/optimize', { route, options }),
     geometry: (points: { lat: number; lng: number }[], steps = true) => call<GeometryReply>('/api/geometry', { points, steps }),
     assistant: (question: string, route?: Route) => call<AssistantReply>('/api/assistant', { question, route }),
+    /** Foto's (base64, zonder data:-prefix) van een rittenlijst uitlezen. */
+    scan: (images: { mediaType: 'image/jpeg' | 'image/png' | 'image/webp'; data: string }[]) =>
+      call<{ addresses: ParsedAddress[]; unreadable: string[] }>('/api/scan', { images }),
 
     /** Geocodeer in batches van max. 250 (API-limiet) met voortgang. */
     geocodeAll: async (addresses: ParsedAddress[], onProgress?: (done: number, total: number) => void) => {

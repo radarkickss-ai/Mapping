@@ -195,6 +195,9 @@ export function validateAddress(a: ParsedAddress): AddressIssue[] {
   if (a.postalCode && a.country === 'NL' && !isValidDutchPostalCode(a.postalCode)) {
     issues.push({ code: 'invalid_postal_code', message: `Ongeldige postcode "${a.postalCode}".`, severity: 'error' });
   }
+  if (a.needsReview) {
+    issues.push({ code: 'scan_uncertain', message: 'Onzeker uit de foto gelezen — controleer dit adres.', severity: 'warning' });
+  }
   if (a.timeWindowStart || a.timeWindowEnd) {
     const s = parseHHMM(a.timeWindowStart), e = parseHHMM(a.timeWindowEnd);
     if (s === undefined || e === undefined || e <= s) {

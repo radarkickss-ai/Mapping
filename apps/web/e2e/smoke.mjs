@@ -22,6 +22,7 @@ await step('01-login', async () => {
 });
 await step('02-adressen', async () => {
   await page.goto(`${BASE}/routes/new`);
+  await page.getByRole('button', { name: 'Plakken' }).click();
   await page.locator('textarea').fill(addresses);
   await page.getByRole('button', { name: /adressen toevoegen/ }).click();
   await page.getByText('62 adressen').waitFor();
@@ -32,6 +33,8 @@ await step('02-adressen', async () => {
   await page.getByPlaceholder('Adres van depot').fill('Damrak 1, 1012 LG Amsterdam');
 });
 await step('03-geimporteerd', async () => {
+  // handmatige flow: eerst controleren, daarna zelf optimaliseren
+  await page.getByLabel('Route direct optimaliseren en plannen').uncheck();
   await page.getByRole('button', { name: /Controleer & geocodeer/ }).click();
   await page.waitForURL(/\/routes\/.+imported=61/);
   await page.getByText(/niet gevonden/).first().waitFor();
@@ -65,6 +68,35 @@ await step('08-assistent', async () => {
   await page.goto(`${BASE}/assistant`);
   await page.getByRole('button', { name: 'Hoeveel leveringen heb ik nog?' }).click();
   await page.getByText(/Je hebt nog 58 van de 60 leveringen/).waitFor();
+});
+await step('10-rittenlijst-scan', async () => {
+  // De scan-API (Claude vision) wordt hier nagebootst met wat er op de testfoto staat; de rest van de keten is echt.
+  const sent = [];
+  await page.route('**/api/scan', async (route) => {
+    sent.push(JSON.parse(route.request().postData()));
+    // Antwoord zoals /api/scan het teruggeeft (na scannedToParsed op de server).
+    const a = (street, houseNumber, postalCode, extra = {}) => ({ raw: `${street} ${houseNumber}, ${postalCode} Amsterdam`, street, houseNumber, postalCode, city: 'Amsterdam', country: 'NL', ...extra });
+    const addresses = [
+      a('Damrak', '1', '1012 LG'),
+      a('Prinsengracht', '263', '1016 GV', { notes: 'achterom' }),
+      a('Kerkstraat', '10', '1017 GB', { houseNumberAddition: 'A', timeWindowStart: '09:00', timeWindowEnd: '12:00' }),
+      a('Overtoom', '23', '1054 HA', { notes: 'bij buren 25' }),
+      a('Ferdinand Bolstraat', '24', '1072 LA'),
+      a('Kalverstraat', '212', '1012 XE', { notes: 'laadperron', needsReview: true }),
+    ];
+    await route.fulfill({ json: { addresses, unreadable: [] } });
+  });
+  await page.goto(`${BASE}/routes/new`);
+  await page.getByRole('button', { name: 'Foto scannen' }).click();
+  await page.locator('input[type=file][accept="image/*"]').setInputFiles(new URL('./fixtures/rittenlijst.jpg', import.meta.url).pathname);
+  await page.getByAltText('Pagina 1').waitFor();
+  await page.getByRole('button', { name: /Lees adressen uit/ }).click();
+  await page.getByText('6 adressen').waitFor();
+  if (sent.length !== 1 || sent[0].images.length !== 1 || sent[0].images[0].data.length < 1000) throw new Error('Foto niet correct verstuurd');
+  await page.getByText(/Onzeker uit de foto gelezen/).first().waitFor();
+  await page.getByRole('button', { name: /Plan mijn route/ }).click();
+  await page.waitForURL(/\/routes\/.+imported=6/);
+  await page.getByText('Geoptimaliseerd', { exact: true }).waitFor({ timeout: 30000 });
 });
 await step('09-mobiel', async () => {
   await page.setViewportSize({ width: 390, height: 844 });

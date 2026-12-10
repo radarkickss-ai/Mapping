@@ -100,7 +100,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   if (isLogin) return <>{children}</>;
   if (!ready) return <div className="flex h-screen items-center justify-center text-white/50">Laden…</div>;
 
-  const active = (href: string) => (href === '/' ? pathname === '/' : pathname.startsWith(href));
+  const active = (href: string) => {
+    if (href === '/') return pathname === '/';
+    if (href === '/route') return pathname === '/route' || (pathname.startsWith('/routes/') && pathname !== '/routes/new');
+    return pathname.startsWith(href);
+  };
   return (
     <div className="flex min-h-screen">
       <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-r border-white/5 bg-navy-950/80 p-5 lg:flex">

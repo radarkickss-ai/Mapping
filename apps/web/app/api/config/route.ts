@@ -14,6 +14,7 @@ export async function GET() {
     sharedGeocodeCache: !!admin,
     orTools: !!process.env.OPTIMIZER_SERVICE_URL,
     assistantLlm: !!process.env.ANTHROPIC_API_KEY,
+    photoScan: !!process.env.ANTHROPIC_API_KEY,
     configError: configError ?? null,
   });
 }
