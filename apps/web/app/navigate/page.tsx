@@ -40,6 +40,25 @@ export default function NavigatePage() {
 
   const next = route ? nextStop(route) : undefined;
 
+  // Scherm aan houden tijdens het navigeren (Screen Wake Lock API, o.a. Safari iOS 16.4+ en Chrome).
+  useEffect(() => {
+    let lock: { release(): Promise<void> } | null = null;
+    const wl = (navigator as Navigator & { wakeLock?: { request(type: 'screen'): Promise<{ release(): Promise<void> }> } }).wakeLock;
+    const acquire = async () => {
+      try {
+        if (wl && document.visibilityState === 'visible') lock = await wl.request('screen');
+      } catch {
+        /* niet ondersteund of geweigerd: navigatie werkt gewoon door */
+      }
+    };
+    void acquire();
+    document.addEventListener('visibilitychange', acquire);
+    return () => {
+      document.removeEventListener('visibilitychange', acquire);
+      void lock?.release();
+    };
+  }, []);
+
   // Live GPS
   useEffect(() => {
     if (!('geolocation' in navigator)) {

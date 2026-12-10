@@ -3,6 +3,7 @@ import {
   type DeviationState, type NavStep,
 } from '@swiftroute/core';
 import * as Location from 'expo-location';
+import { useKeepAwake } from 'expo-keep-awake';
 import * as Speech from 'expo-speech';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Linking, Pressable, Text, View } from 'react-native';
@@ -23,6 +24,8 @@ const say = (t: string) => {
 
 /** Geïntegreerde navigatie op iPhone: live GPS, ETA, afwijkingsdetectie, gesproken instructies, automatisch naar volgende stop. */
 export default function Navigate() {
+  // Scherm blijft aan zolang je navigeert.
+  useKeepAwake();
   const route = useRoute();
   const settings = useStore((st) => st.settings);
   const setStatus = useStore((st) => st.setStatus);
