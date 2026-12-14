@@ -6,6 +6,7 @@ import {
 import { Camera, ClipboardPaste, FileSpreadsheet, Locate, MapPin, Pencil, Plus, Trash2, Upload, X } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useMemo, useRef, useState } from 'react';
+import { AddressAutocomplete } from '@/components/AddressAutocomplete';
 import { ErrorNote, PageHeader } from '@/components/ui';
 import { api } from '@/lib/api';
 import { useStore } from '@/lib/store';
@@ -34,14 +35,13 @@ export default function NewRoutePage() {
   const newRoute = useStore((s) => s.newRoute);
   const importAddresses = useStore((s) => s.importAddresses);
   const optimize = useStore((s) => s.optimize);
-  const [tab, setTab] = useState<Tab>('scan');
+  const [tab, setTab] = useState<Tab>('single');
   const [photos, setPhotos] = useState<{ mediaType: 'image/jpeg'; data: string; preview: string }[]>([]);
   const [scanning, setScanning] = useState(false);
   const [unreadable, setUnreadable] = useState<string[]>([]);
   const [autoPlan, setAutoPlan] = useState(true);
   const photoRef = useRef<HTMLInputElement>(null);
   const [text, setText] = useState('');
-  const [single, setSingle] = useState('');
   const [list, setList] = useState<ParsedAddress[]>([]);
   const [editing, setEditing] = useState<number | null>(null);
   const [name, setName] = useState(`Route ${new Date().toLocaleDateString('nl-NL', { day: 'numeric', month: 'long' })}`);
@@ -131,7 +131,7 @@ export default function NewRoutePage() {
   const geocodeStart = async () => {
     if (!startText.trim() || startText === start?.label) return start;
     const a = parseAddressLine(startText);
-    const { results } = await api.geocode([a]);
+    const { results } = await api.geocode([a], settings.defaultStart);
     if (results[0].status === 'failed') throw new Error('Startadres niet gevonden.');
     const s = { label: results[0].formattedAddress || startText, lat: results[0].lat, lng: results[0].lng };
     setStart(s);
@@ -165,9 +165,9 @@ export default function NewRoutePage() {
       <PageHeader title="Adressen invoeren" subtitle="Plak, importeer of typ je afleveradressen. Wij controleren ze vóór de route wordt berekend." />
       <div className="grid gap-6 lg:grid-cols-[1fr_340px]">
         <div className="space-y-4">
-          <div className="card p-4">
+          <div className="card relative z-20 p-4">
             <div className="mb-4 grid grid-cols-2 gap-1 rounded-xl bg-white/5 p-1 text-sm sm:grid-cols-4">
-              {([['scan', 'Foto scannen', Camera], ['paste', 'Plakken', ClipboardPaste], ['file', 'Excel / CSV', FileSpreadsheet], ['single', 'Eén adres', MapPin]] as const).map(([k, l, Icon]) => (
+              {([['single', 'Adres zoeken', MapPin], ['scan', 'Foto scannen', Camera], ['paste', 'Plakken', ClipboardPaste], ['file', 'Excel / CSV', FileSpreadsheet]] as const).map(([k, l, Icon]) => (
                 <button key={k} onClick={() => setTab(k)} className={`flex items-center justify-center gap-2 rounded-lg py-2 ${tab === k ? 'bg-neon-500 font-semibold text-ink-900' : 'text-white/60'}`}>
                   <Icon size={16} /> {l}
                 </button>
@@ -232,10 +232,16 @@ export default function NewRoutePage() {
               </div>
             )}
             {tab === 'single' && (
-              <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (single.trim()) { add([parseAddressLine(single)]); setSingle(''); } }}>
-                <input className="input" placeholder="Straatnaam 10, 1012 AB Amsterdam" value={single} onChange={(e) => setSingle(e.target.value)} />
-                <button className="btn-primary"><Plus size={18} /></button>
-              </form>
+              <div className="space-y-2">
+                <AddressAutocomplete
+                  autoFocus
+                  near={start ?? settings.defaultStart}
+                  placeholder="Typ een adres, bijv. damrak 1 of kerkstraat 10 haarlem"
+                  submitLabel={<Plus size={18} />}
+                  onSelect={(a) => add([a])}
+                />
+                <p className="text-xs text-white/40">Je hoeft niet alles in te vullen: kies een suggestie of druk op Enter. Adressen in de buurt van je startlocatie komen eerst.</p>
+              </div>
             )}
           </div>
 
@@ -280,7 +286,7 @@ export default function NewRoutePage() {
         </div>
 
         <div className="space-y-4">
-          <div className="card space-y-4 p-4">
+          <div className="card relative z-10 space-y-4 p-4">
             <div>
               <label className="label">Routenaam</label>
               <input className="input" value={name} onChange={(e) => setName(e.target.value)} maxLength={200} />
@@ -288,10 +294,21 @@ export default function NewRoutePage() {
             <div>
               <label className="label">Startlocatie (depot)</label>
               <div className="flex gap-2">
-                <input className="input" placeholder="Adres van depot" value={startText} onChange={(e) => { setStartText(e.target.value); setStart(undefined); }} />
+                <AddressAutocomplete
+                  key={start?.label ?? 'start'}
+                  className="flex-1"
+                  defaultValue={startText}
+                  clearOnSelect={false}
+                  placeholder="Adres van depot"
+                  near={settings.defaultStart}
+                  onSelect={(a, label) => {
+                    setStartText(label);
+                    setStart(a.resolved ? { label: a.resolved.formattedAddress, lat: a.resolved.lat, lng: a.resolved.lng } : undefined);
+                  }}
+                />
                 <button className="btn-secondary px-3" onClick={locateStart} title="Gebruik huidige locatie"><Locate size={18} /></button>
               </div>
-              <p className="mt-1 text-xs text-white/40">Leeg laten: de eerste stop wordt het vertrekpunt.</p>
+              <p className="mt-1 text-xs text-white/40">{start ? `✓ ${start.label}` : 'Leeg laten: de eerste stop wordt het vertrekpunt.'}</p>
             </div>
             <div>
               <label className="label">Vertrektijd</label>

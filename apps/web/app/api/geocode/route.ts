@@ -14,7 +14,7 @@ export async function POST(req: Request) {
   if (!parsed.success) return Response.json({ error: 'Ongeldige invoer.', details: parsed.error.flatten() }, { status: 400 });
   const { geocoder, geoCache } = services();
   try {
-    const { results, stats } = await batchGeocode(geocoder, parsed.data.addresses as ParsedAddress[], { cache: geoCache, concurrency: 4 });
+    const { results, stats } = await batchGeocode(geocoder, parsed.data.addresses as ParsedAddress[], { cache: geoCache, concurrency: 4, near: parsed.data.near });
     if (stats.errors > 0 && stats.errors === stats.total - stats.cacheHits) {
       return Response.json({ error: `Geocoder (${geocoder.name}) is niet bereikbaar. Probeer het zo opnieuw.` }, { status: 502 });
     }

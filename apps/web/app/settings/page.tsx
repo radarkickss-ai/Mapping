@@ -1,6 +1,7 @@
 'use client';
 import { modeLabel, parseAddressLine, type NavigationApp, type OptimizationMode, type VehicleType } from '@swiftroute/core';
 import { useEffect, useState } from 'react';
+import { AddressAutocomplete } from '@/components/AddressAutocomplete';
 import { ErrorNote, PageHeader } from '@/components/ui';
 import { api, type ServerConfig } from '@/lib/api';
 import { useStore } from '@/lib/store';
@@ -16,13 +17,13 @@ export default function SettingsPage() {
   const [error, setError] = useState<string | null>(null);
   useEffect(() => void api.config().then(setCfg).catch(() => null), []);
 
-  const saveStart = async () => {
+  const saveStart = async (text = startText) => {
     setError(null);
-    if (!startText.trim()) return update({ defaultStart: undefined });
+    if (!text.trim()) return update({ defaultStart: undefined });
     try {
-      const { results } = await api.geocode([parseAddressLine(startText)]);
+      const { results } = await api.geocode([parseAddressLine(text)]);
       if (results[0].status === 'failed') throw new Error('Adres niet gevonden.');
-      update({ defaultStart: { label: results[0].formattedAddress || startText, lat: results[0].lat, lng: results[0].lng } });
+      update({ defaultStart: { label: results[0].formattedAddress || text, lat: results[0].lat, lng: results[0].lng } });
       setMsg('Standaard startlocatie opgeslagen.');
     } catch (e) {
       setError((e as Error).message);
@@ -47,7 +48,7 @@ export default function SettingsPage() {
           <label className="flex items-center justify-between"><span>Gesproken instructies</span><input type="checkbox" className="h-5 w-5 accent-[#1ff28a]" checked={settings.voiceGuidance} onChange={(e) => update({ voiceGuidance: e.target.checked })} /></label>
           <label className="flex items-center justify-between"><span>Automatisch naar volgende stop</span><input type="checkbox" className="h-5 w-5 accent-[#1ff28a]" checked={settings.autoAdvance} onChange={(e) => update({ autoAdvance: e.target.checked })} /></label>
         </section>
-        <section className="card space-y-4 p-5">
+        <section className="card relative z-20 space-y-4 p-5">
           <h2 className="font-bold">Routeplanning</h2>
           <div>
             <label className="label">Standaard optimalisatie</label>
@@ -57,7 +58,23 @@ export default function SettingsPage() {
           </div>
           <div>
             <label className="label">Standaard startlocatie</label>
-            <div className="flex gap-2"><input className="input" value={startText} onChange={(e) => setStartText(e.target.value)} placeholder="Adres van depot" /><button className="btn-secondary" onClick={saveStart}>Opslaan</button></div>
+            <AddressAutocomplete
+              key={settings.defaultStart?.label ?? 'none'}
+              defaultValue={settings.defaultStart?.label ?? ''}
+              clearOnSelect={false}
+              placeholder="Adres van depot"
+              submitLabel="Opslaan"
+              onSelect={async (a, label) => {
+                setError(null);
+                if (a.resolved) {
+                  update({ defaultStart: { label: a.resolved.formattedAddress, lat: a.resolved.lat, lng: a.resolved.lng } });
+                  setMsg('Standaard startlocatie opgeslagen.');
+                } else {
+                  setStartText(label);
+                  await saveStart(label);
+                }
+              }}
+            />
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>

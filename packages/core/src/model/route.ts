@@ -54,6 +54,12 @@ export function stopFromAddress(routeId: string, a: ParsedAddress, seq: number, 
   };
 }
 
+/** Een via autocomplete gekozen adres als geocode-resultaat (geen extra opzoekactie nodig). */
+export function resolvedToGeocode(a: ParsedAddress): GeocodeResult | undefined {
+  if (!a.resolved) return undefined;
+  return { ...a.resolved, street: a.street, houseNumber: a.houseNumber, postalCode: a.postalCode, city: a.city, confidence: 1, status: 'ok' };
+}
+
 export function applyGeocode(stop: Stop, g: GeocodeResult): Stop {
   if (g.status === 'failed') return { ...stop, geocodeStatus: 'failed', geocodeError: g.error, geocodeProvider: g.provider, updatedAt: nowIso(), version: stop.version + 1 };
   return {

@@ -1,4 +1,4 @@
-import type { GeocodeResult, NavStep, ParsedAddress, Route } from '@swiftroute/core';
+import type { AddressSuggestion, GeocodeResult, LatLng, NavStep, ParsedAddress, Route } from '@swiftroute/core';
 
 export class ApiError extends Error {
   constructor(message: string, public status: number) {
@@ -73,7 +73,11 @@ export function createApi(opts: { baseUrl: string; getAccessToken: () => Promise
 
   const api = {
     config: () => call<ServerConfig>('/api/config'),
-    geocode: (addresses: ParsedAddress[]) => call<GeocodeReply>('/api/geocode', { addresses }),
+    geocode: (addresses: ParsedAddress[], near?: LatLng) => call<GeocodeReply>('/api/geocode', { addresses: addresses.map(({ resolved: _r, needsReview: _n, ...a }) => a), near }),
+    /** Autocomplete-suggesties; `near` sorteert op nabijheid. */
+    suggest: (q: string, near?: LatLng) =>
+      call<{ suggestions: AddressSuggestion[]; supported: boolean }>(`/api/suggest?q=${encodeURIComponent(q)}${near ? `&lat=${near.lat}&lng=${near.lng}` : ''}`),
+    place: (id: string) => call<{ result: GeocodeResult }>(`/api/place?id=${encodeURIComponent(id)}`),
     optimize: (route: Route, options: { reoptimize?: boolean; origin?: { lat: number; lng: number }; departure?: string; geometry?: boolean } = {}) =>
       call<OptimizeReply>('/api/optimize', { route, options }),
     geometry: (points: { lat: number; lng: number }[], steps = true) => call<GeometryReply>('/api/geometry', { points, steps }),
@@ -83,12 +87,12 @@ export function createApi(opts: { baseUrl: string; getAccessToken: () => Promise
       call<{ addresses: ParsedAddress[]; unreadable: string[] }>('/api/scan', { images }),
 
     /** Geocodeer in batches van max. 250 (API-limiet) met voortgang. */
-    geocodeAll: async (addresses: ParsedAddress[], onProgress?: (done: number, total: number) => void) => {
+    geocodeAll: async (addresses: ParsedAddress[], onProgress?: (done: number, total: number) => void, near?: LatLng) => {
       const results: GeocodeResult[] = [];
       let mock = false;
       const stats = { total: 0, cacheHits: 0, apiCalls: 0, failed: 0, errors: 0 };
       for (let i = 0; i < addresses.length; i += 250) {
-        const r = await api.geocode(addresses.slice(i, i + 250));
+        const r = await api.geocode(addresses.slice(i, i + 250), near);
         results.push(...r.results);
         mock = mock || r.mock;
         for (const k of Object.keys(stats) as (keyof typeof stats)[]) stats[k] += r.stats[k] ?? 0;
