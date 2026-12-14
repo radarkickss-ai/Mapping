@@ -3,6 +3,7 @@ import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import { Linking, Pressable, Text, View } from 'react-native';
 import { navigationUrl } from '@swiftroute/core';
+import { AddressAutocomplete } from '../../src/components/AddressAutocomplete';
 import { RouteMap } from '../../src/components/RouteMap';
 import { Button, Card, Input, Note, Screen, Segmented, Stat, StatusBadge, s } from '../../src/components/ui';
 import { scheduleBreakReminder } from '../../src/lib/notifications';
@@ -15,7 +16,6 @@ export default function RouteScreen() {
   const { optimize, reoptimize, setRouteMode, editStop, deleteStop, regeocodeStop, addStopToRoute, busy } = useStore();
   const [selected, setSelected] = useState<Stop | undefined>();
   const [error, setError] = useState<string | null>(null);
-  const [newAddr, setNewAddr] = useState('');
 
   if (!route) return <Screen title="Route"><Note text="Nog geen route. Voer eerst adressen in." /></Screen>;
   const stops = [...route.stops].sort((a, b) => a.sequence - b.sequence);
@@ -45,7 +45,15 @@ export default function RouteScreen() {
       {problems.map((p) => (
         <Card key={p.id} style={{ gap: 8, borderColor: 'rgba(245,158,11,0.4)' }}>
           <Text style={{ color: colors.amber }}>{p.geocodeError ? 'Geocoder niet bereikbaar — probeer opnieuw' : p.geocodeStatus === 'failed' ? 'Niet gevonden' : 'Controleer'}: “{p.rawAddress}”</Text>
-          <FixRow onSubmit={(v) => run(() => regeocodeStop(route.id, p.id, parseAddressLine(v)))} onDelete={() => deleteStop(route.id, p.id)} initial={p.formattedAddress ?? p.rawAddress} />
+          <AddressAutocomplete
+            defaultValue={p.formattedAddress ?? p.rawAddress}
+            clearOnSelect={false}
+            buttonTitle="Zoek"
+            near={route.start}
+            placeholder="Verbeter het adres…"
+            onSelect={(a) => run(() => regeocodeStop(route.id, p.id, { ...a, notes: p.notes }))}
+          />
+          <Button title="Verwijder adres" variant="danger" onPress={() => deleteStop(route.id, p.id)} />
         </Card>
       ))}
 
@@ -88,10 +96,7 @@ export default function RouteScreen() {
       )}
 
       <Card style={{ gap: 8 }}>
-        <View style={s.row}>
-          <Input placeholder="Levering toevoegen…" value={newAddr} onChangeText={setNewAddr} style={{ flex: 1 }} />
-          <Button title="+" onPress={() => { if (newAddr.trim()) { void run(() => addStopToRoute(route.id, parseAddressLine(newAddr))); setNewAddr(''); } }} />
-        </View>
+        <AddressAutocomplete near={route.start} placeholder="Levering toevoegen…" onSelect={(a) => void run(() => addStopToRoute(route.id, a))} />
         {stops.map((x) => (
           <Pressable key={x.id} onPress={() => setSelected(x)} style={[s.row, { paddingVertical: 8, borderTopWidth: 1, borderColor: colors.border }]}>
             <Text style={{ color: colors.text, fontWeight: '800', width: 30, fontSize: 16 }}>{x.sequence}</Text>
@@ -106,13 +111,3 @@ export default function RouteScreen() {
   );
 }
 
-function FixRow({ initial, onSubmit, onDelete }: { initial: string; onSubmit: (v: string) => void; onDelete: () => void }) {
-  const [v, setV] = useState(initial);
-  return (
-    <View style={s.row}>
-      <Input value={v} onChangeText={setV} style={{ flex: 1 }} />
-      <Button title="Zoek" variant="secondary" onPress={() => onSubmit(v)} />
-      <Button title="✕" variant="danger" onPress={onDelete} />
-    </View>
-  );
-}

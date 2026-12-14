@@ -41,7 +41,8 @@ await step('03-geimporteerd', async () => {
 });
 await step('04-geoptimaliseerd', async () => {
   // onvindbaar adres verwijderen via het correctieblok
-  await page.locator('form:has(button:has-text("Opnieuw zoeken")) button.btn-danger').first().click();
+  await page.getByText(/Tik op het veld voor suggesties/).first().waitFor();
+  await page.getByRole('button', { name: 'Verwijderen' }).first().click();
   await page.getByRole('button', { name: /Optimaliseer route/ }).click();
   await page.getByText('Geoptimaliseerd', { exact: true }).waitFor({ timeout: 30000 });
   await page.getByText(/MOCKMODUS/).first().waitFor();
@@ -97,6 +98,20 @@ await step('10-rittenlijst-scan', async () => {
   await page.getByRole('button', { name: /Plan mijn route/ }).click();
   await page.waitForURL(/\/routes\/.+imported=6/);
   await page.getByText('Geoptimaliseerd', { exact: true }).waitFor({ timeout: 30000 });
+});
+await step('11-adres-autocomplete', async () => {
+  await page.goto(`${BASE}/routes/new`);
+  const input = page.getByRole('combobox').first();
+  await input.fill('Kerkstraat 10, 1017 GB Amsterdam');
+  await page.getByRole('option').first().waitFor();
+  await page.getByRole('option').first().click();
+  await page.getByText('1 adressen').waitFor();
+  // onvolledig adres (zonder postcode/plaats) mag, met Enter
+  await input.fill('Damrak 1');
+  await input.press('Escape');
+  await page.locator('form:has([role=combobox]) button').first().click();
+  await page.getByText('2 adressen').waitFor();
+  await page.getByText(/we zoeken in de buurt van je startlocatie/).waitFor();
 });
 await step('09-mobiel', async () => {
   await page.setViewportSize({ width: 390, height: 844 });

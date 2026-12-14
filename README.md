@@ -30,6 +30,7 @@ Eén gedeelde backend en database, een iPhone-app (Expo / React Native) en een r
 |---|---|---|
 | A | Monorepo, huisstijl (marineblauw/zwart/felgroen), Supabase Auth (e-mail/wachtwoord, inloglink), lokale modus | ✅ |
 | B | Adresinvoer: één adres, 100+ plakken, CSV, Excel (.xlsx), tekst over 2 regels, bewerken/verwijderen, dubbele adressen, validatie, postcode/plaats-herkenning, notities en tijdvensters in de tekst | ✅ |
+| B | **Adres-autocomplete** zoals Google/Apple Maps: suggesties terwijl je typt (PDOK, dichtbij eerst), straat kiezen → huisnummer aanvullen; onvolledige adressen ("Damrak 1") worden in de buurt van je startlocatie gezocht | ✅ |
 | B | **Rittenlijst scannen**: foto's (max. 6 pagina's) van je papieren rittenlijst → adressen uitgelezen (Claude vision) → controleren → automatisch geocoderen, optimaliseren en plannen | ✅ |
 | B | Geocodering via PDOK (NL, gratis), Nominatim of Google, met cache (geheugen + database), deduplicatie, rate limiting en retries | ✅ |
 | C | Route-engine: echte rijtijd/afstand-matrices (OSRM, Google Routes met live verkeer, GraphHopper), drie modi (snelste/kortste/slimste), tijdvensters, pauzes, servicetijd, eindpunt | ✅ |
