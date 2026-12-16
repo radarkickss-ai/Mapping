@@ -100,12 +100,15 @@ export function AddressAutocomplete({
       inputRef.current?.focus();
       return;
     }
+    // Veld meteen leeg en actief houden, zodat je direct het volgende adres kunt typen.
+    seq.current++;
+    reset(s.label);
+    if (clearOnSelect) inputRef.current?.focus();
     try {
       const { result } = await api.place(s.id);
       onSelect(placeToAddress(result, s.label), s.label);
-      reset(s.label);
-    } catch (e) {
-      setError((e as Error).message);
+    } catch {
+      onSelect(parseAddressLine(s.label), s.label);
     }
   };
 
@@ -114,6 +117,7 @@ export function AddressAutocomplete({
     const full = cityHint ? `${text.trim()}, ${cityHint}` : text.trim();
     onSelect(parseAddressLine(full), full);
     reset(full);
+    if (clearOnSelect) inputRef.current?.focus();
   };
 
   const showList = focused && text.trim().length >= 3 && (items.length > 0 || loading || !!error);
@@ -129,6 +133,7 @@ export function AddressAutocomplete({
             autoCapitalize="words"
             textContentType="fullStreetAddress"
             returnKeyType="done"
+            blurOnSubmit={!clearOnSelect}
             onChangeText={(t) => {
               setText(t);
               if (!t) setCityHint('');

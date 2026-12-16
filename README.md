@@ -28,6 +28,7 @@ Eén gedeelde backend en database, een iPhone-app (Expo / React Native) en een r
 
 | Fase | Functionaliteit | Status |
 |---|---|---|
+| A | **Hoofdscherm zoals Google Maps/Waze**: kaart over het hele scherm, zoekbalk met autocomplete om adressen snel achter elkaar toe te voegen (ook een hele lijst plakken), versleepbaar onderpaneel met Optimaliseer/Start | ✅ |
 | A | Monorepo, huisstijl (marineblauw/zwart/felgroen), Supabase Auth (e-mail/wachtwoord, inloglink), lokale modus | ✅ |
 | B | Adresinvoer: één adres, 100+ plakken, CSV, Excel (.xlsx), tekst over 2 regels, bewerken/verwijderen, dubbele adressen, validatie, postcode/plaats-herkenning, notities en tijdvensters in de tekst | ✅ |
 | B | **Adres-autocomplete** zoals Google/Apple Maps: suggesties terwijl je typt (PDOK, dichtbij eerst), straat kiezen → huisnummer aanvullen; onvolledige adressen ("Damrak 1") worden in de buurt van je startlocatie gezocht | ✅ |
@@ -127,7 +128,7 @@ Zonder enige configuratie start alles in **lokale mockmodus**: geen login, gegev
 | `OPTIMIZER_SERVICE_URL`, `OPTIMIZER_SERVICE_TOKEN` | optioneel | OR-Tools-service; bij uitval valt de API automatisch terug op de ingebouwde solver. |
 | `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` | voor foto-scan | Nodig voor **rittenlijst scannen** (Claude vision) en optioneel voor natuurlijker geformuleerde assistent-antwoorden (standaard `claude-opus-5-5`). Zonder key: scan-knop geeft een duidelijke melding, assistent werkt regelgebaseerd. |
 | `ANTHROPIC_SCAN_MODEL` | optioneel | Ander model alleen voor de foto-scan. |
-| `NEXT_PUBLIC_MAP_TILE_URL`, `NEXT_PUBLIC_MAP_ATTRIBUTION` | optioneel | Kaarttegels (standaard CARTO dark). |
+| `NEXT_PUBLIC_MAP_TILE_URL`, `NEXT_PUBLIC_MAP_ATTRIBUTION`, `NEXT_PUBLIC_MAP_DARK` | optioneel | Kaarttegels (standaard OpenStreetMap, donker weergegeven). Bij veel gebruik: eigen tegelprovider (MapTiler/Stadia) i.v.m. de OSM-gebruiksvoorwaarden. |
 | `ALLOW_LOCAL_MODE` | nee | Alleen voor lokaal testen van een productiebuild zónder Supabase. In productie nooit zetten. |
 
 ### iOS-app (`apps/mobile/.env`)

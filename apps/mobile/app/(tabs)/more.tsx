@@ -4,6 +4,9 @@ import { Card, Screen, s } from '../../src/components/ui';
 import { colors } from '../../src/theme';
 
 const ITEMS: [Href, string, string][] = [
+  ['/dashboard', '📊', 'Dashboard & statistieken'],
+  ['/import', '📋', 'Lijst plakken, Excel of foto'],
+  ['/route', '🗺️', 'Route bewerken'],
   ['/assistant', '🤖', 'Smart Delivery AI'],
   ['/history', '🕑', 'Routegeschiedenis'],
   ['/settings', '⚙️', 'Instellingen'],
