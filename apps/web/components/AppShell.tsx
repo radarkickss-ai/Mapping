@@ -1,5 +1,5 @@
 'use client';
-import { Bot, History, LayoutDashboard, ListPlus, Navigation, PackageCheck, Settings, TriangleAlert, User, WifiOff } from 'lucide-react';
+import { Bot, History, LayoutDashboard, ListPlus, Map as MapIcon, PackageCheck, Settings, TriangleAlert, User, WifiOff } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
@@ -11,16 +11,18 @@ import { loadRemoteRoutes, loadRemoteSettings, subscribeRealtime } from '@/lib/s
 import { Logo } from './Logo';
 
 const NAV = [
-  { href: '/', label: 'Dashboard', icon: LayoutDashboard },
-  { href: '/routes/new', label: 'Adressen', icon: ListPlus },
-  { href: '/route', label: 'Route', icon: Navigation },
+  { href: '/', label: 'Kaart', icon: MapIcon },
   { href: '/deliveries', label: 'Leveringen', icon: PackageCheck },
+  { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
+  { href: '/routes/new', label: 'Lijst importeren', icon: ListPlus },
   { href: '/assistant', label: 'AI', icon: Bot },
   { href: '/history', label: 'Geschiedenis', icon: History },
   { href: '/settings', label: 'Instellingen', icon: Settings },
   { href: '/account', label: 'Account', icon: User },
 ];
-const MOBILE_NAV = ['/', '/routes/new', '/route', '/deliveries', '/assistant'];
+const MOBILE_NAV = ['/', '/deliveries', '/dashboard', '/settings'];
+/** Schermen die net als Google Maps/Waze de hele weergave gebruiken (geen menu's eromheen). */
+const IMMERSIVE = ['/', '/navigate'];
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -100,11 +102,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   if (isLogin) return <>{children}</>;
   if (!ready) return <div className="flex h-screen items-center justify-center text-white/50">Laden…</div>;
 
-  const active = (href: string) => {
-    if (href === '/') return pathname === '/';
-    if (href === '/route') return pathname === '/route' || (pathname.startsWith('/routes/') && pathname !== '/routes/new');
-    return pathname.startsWith(href);
-  };
+  const active = (href: string) => (href === '/' ? pathname === '/' || pathname === '/route' || (pathname.startsWith('/routes/') && pathname !== '/routes/new') : pathname.startsWith(href));
+
+  if (IMMERSIVE.includes(pathname)) {
+    return (
+      <>
+        {children}
+        {(!online || pending > 0) && (
+          <div className="fixed bottom-[calc(env(safe-area-inset-bottom)+160px)] left-3 z-[1100] flex items-center gap-1.5 rounded-full bg-sky-950/90 px-3 py-1.5 text-xs text-sky-200 shadow-lg">
+            <WifiOff size={13} /> {!online ? 'Offline — wijzigingen worden bewaard' : `${pending} wijziging(en) synchroniseren…`}
+          </div>
+        )}
+      </>
+    );
+  }
   return (
     <div className="flex min-h-screen">
       <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-r border-white/5 bg-navy-950/80 p-5 lg:flex">
@@ -141,7 +152,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         )}
       </main>
-      <nav className="fixed inset-x-0 bottom-0 z-[900] grid grid-cols-5 border-t border-white/10 bg-navy-950/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden">
+      <nav className="fixed inset-x-0 bottom-0 z-[900] grid grid-cols-4 border-t border-white/10 bg-navy-950/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden">
         {NAV.filter((n) => MOBILE_NAV.includes(n.href)).map(({ href, label, icon: Icon }) => (
           <Link key={href} href={href} className={`flex flex-col items-center gap-1 py-2.5 text-[11px] ${active(href) ? 'text-neon-400' : 'text-white/50'}`}>
             <Icon size={22} />

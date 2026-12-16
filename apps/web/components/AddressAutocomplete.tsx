@@ -30,6 +30,12 @@ interface Props {
   /** Tekst van de knop naast het veld (optioneel). */
   submitLabel?: React.ReactNode;
   clearOnSelect?: boolean;
+  /** Plakken van meerdere regels: elke regel wordt een adres (snel een hele lijst toevoegen). */
+  onPasteLines?: (lines: string[]) => void;
+  /** Extra element links in het veld (bijv. menuknop), voor de zwevende zoekbalk. */
+  leading?: React.ReactNode;
+  /** Zwevende stijl zoals de zoekbalk van Google Maps. */
+  floating?: boolean;
 }
 
 /**
@@ -37,7 +43,7 @@ interface Props {
  * Je hoeft geen volledig adres in te vullen: "damrak 1" of "kerkstr 10 haarl" is genoeg.
  * Suggesties in de buurt van je startlocatie/positie komen eerst.
  */
-export function AddressAutocomplete({ onSelect, near, placeholder = 'Zoek een adres…', className, defaultValue = '', autoFocus, submitLabel, clearOnSelect = true }: Props) {
+export function AddressAutocomplete({ onSelect, near, placeholder = 'Zoek een adres…', className, defaultValue = '', autoFocus, submitLabel, clearOnSelect = true, onPasteLines, leading, floating }: Props) {
   const [text, setText] = useState(defaultValue);
   const [items, setItems] = useState<AddressSuggestion[]>([]);
   const [open, setOpen] = useState(false);
@@ -130,10 +136,12 @@ export function AddressAutocomplete({ onSelect, near, placeholder = 'Zoek een ad
           else submitFreeText();
         }}
       >
-        <div className="relative flex-1">
+        <div className={`relative flex flex-1 items-center ${floating ? 'rounded-2xl border border-white/10 bg-navy-900/95 shadow-2xl backdrop-blur' : ''}`}>
+          {leading}
           <input
             ref={inputRef}
-            className="input pr-24"
+            enterKeyHint="done"
+            className={floating ? 'w-full bg-transparent px-3 py-3.5 text-base text-white outline-none placeholder:text-white/40' : 'input pr-24'}
             value={text}
             autoFocus={autoFocus}
             placeholder={placeholder}
@@ -148,6 +156,13 @@ export function AddressAutocomplete({ onSelect, near, placeholder = 'Zoek een ad
               setOpen(true);
             }}
             onFocus={() => setOpen(true)}
+            onPaste={(e) => {
+              const pasted = e.clipboardData.getData('text');
+              if (!onPasteLines || !/\r?\n/.test(pasted.trim())) return;
+              e.preventDefault();
+              onPasteLines(pasted.split(/\r?\n/).map((l) => l.trim()).filter(Boolean));
+              setText('');
+            }}
             onBlur={() => setTimeout(() => setOpen(false), 150)}
             onKeyDown={(e) => {
               if (e.key === 'ArrowDown') {
@@ -164,7 +179,7 @@ export function AddressAutocomplete({ onSelect, near, placeholder = 'Zoek een ad
         {submitLabel && <button className="btn-primary px-3">{submitLabel}</button>}
       </form>
       {open && (items.length > 0 || loading || error) && text.trim().length >= 3 && (
-        <ul id={listId} role="listbox" className="absolute z-[1100] mt-1 w-full overflow-hidden rounded-xl border border-white/10 bg-navy-900 shadow-2xl">
+        <ul id={listId} role="listbox" className="absolute z-[1100] mt-1 max-h-[50vh] w-full overflow-y-auto rounded-xl border border-white/10 bg-navy-900 shadow-2xl">
           {items.map((s, i) => (
             <li
               key={s.id}

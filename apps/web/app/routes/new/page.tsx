@@ -5,7 +5,7 @@ import {
 } from '@swiftroute/core';
 import { Camera, ClipboardPaste, FileSpreadsheet, Locate, MapPin, Pencil, Plus, Trash2, Upload, X } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AddressAutocomplete } from '@/components/AddressAutocomplete';
 import { ErrorNote, PageHeader } from '@/components/ui';
 import { api } from '@/lib/api';
@@ -35,7 +35,11 @@ export default function NewRoutePage() {
   const newRoute = useStore((s) => s.newRoute);
   const importAddresses = useStore((s) => s.importAddresses);
   const optimize = useStore((s) => s.optimize);
-  const [tab, setTab] = useState<Tab>('single');
+  const [tab, setTab] = useState<Tab>('paste');
+  useEffect(() => {
+    const t = new URLSearchParams(window.location.search).get('tab');
+    if (t === 'scan' || t === 'file' || t === 'single' || t === 'paste') setTab(t);
+  }, []);
   const [photos, setPhotos] = useState<{ mediaType: 'image/jpeg'; data: string; preview: string }[]>([]);
   const [scanning, setScanning] = useState(false);
   const [unreadable, setUnreadable] = useState<string[]>([]);
@@ -153,7 +157,7 @@ export default function NewRoutePage() {
         await optimize(route.id, mode);
       }
       setProgress(null);
-      router.push(`/routes/${route.id}?imported=${list.length}&failed=${failed}${mock ? '&mock=1' : ''}`);
+      router.push(autoPlan ? '/' : `/routes/${route.id}?imported=${list.length}&failed=${failed}${mock ? '&mock=1' : ''}`);
     } catch (e) {
       setProgress(null);
       setError((e as Error).message);
@@ -167,7 +171,7 @@ export default function NewRoutePage() {
         <div className="space-y-4">
           <div className="card relative z-20 p-4">
             <div className="mb-4 grid grid-cols-2 gap-1 rounded-xl bg-white/5 p-1 text-sm sm:grid-cols-4">
-              {([['single', 'Adres zoeken', MapPin], ['scan', 'Foto scannen', Camera], ['paste', 'Plakken', ClipboardPaste], ['file', 'Excel / CSV', FileSpreadsheet]] as const).map(([k, l, Icon]) => (
+              {([['paste', 'Lijst plakken', ClipboardPaste], ['scan', 'Foto scannen', Camera], ['file', 'Excel / CSV', FileSpreadsheet], ['single', 'Adres zoeken', MapPin]] as const).map(([k, l, Icon]) => (
                 <button key={k} onClick={() => setTab(k)} className={`flex items-center justify-center gap-2 rounded-lg py-2 ${tab === k ? 'bg-neon-500 font-semibold text-ink-900' : 'text-white/60'}`}>
                   <Icon size={16} /> {l}
                 </button>
