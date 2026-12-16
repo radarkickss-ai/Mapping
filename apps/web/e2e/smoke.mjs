@@ -16,9 +16,10 @@ page.on('pageerror', (e) => errors.push(e.message));
 const step = async (name, fn) => { await fn(); console.log('✓', name); if (shots) await page.screenshot({ path: `${shots}/${name}.png` }); };
 
 await step('01-login', async () => {
+  // Zonder login (lokale modus / NEXT_PUBLIC_AUTH_MODE=none) stuurt /login direct door naar de kaart.
   await page.goto(`${BASE}/login`);
-  await page.getByText('Doorgaan in lokale modus').click();
   await page.waitForURL(`${BASE}/`);
+  await page.getByRole('combobox').first().waitFor();
 });
 await step('02-adressen', async () => {
   await page.goto(`${BASE}/routes/new`);
