@@ -83,3 +83,26 @@ body {
   background: #0f1d36 !important;
   color: #f3f6fb !important;
 }
+
+/* Donkere kaart (zoals de nachtstand van Waze/Google Maps) op basis van lichte OSM-tegels. */
+.sr-dark-tiles {
+  filter: invert(1) hue-rotate(180deg) brightness(0.92) contrast(0.88) saturate(0.6);
+}
+/* Kaartknoppen en bronvermelding boven het onderpaneel houden. */
+.sr-map-home .leaflet-bottom {
+  bottom: var(--sheet-h, 0px);
+  transition: bottom 0.2s;
+}
+@media (min-width: 1024px) {
+  .sr-map-home .leaflet-bottom {
+    bottom: 0;
+  }
+}
+.leaflet-control-attribution {
+  background: rgba(5, 10, 20, 0.7) !important;
+  color: rgba(255, 255, 255, 0.5) !important;
+  font-size: 10px;
+}
+.leaflet-control-attribution a {
+  color: rgba(255, 255, 255, 0.7) !important;
+}

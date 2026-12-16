@@ -143,7 +143,7 @@ export default function MapHome() {
   };
 
   return (
-    <div className="fixed inset-0 overflow-hidden bg-ink-900">
+    <div className="sr-map-home fixed inset-0 overflow-hidden bg-ink-900" style={{ ['--sheet-h' as string]: SHEET_HEIGHT[sheet] }}>
       <Map
         route={route}
         me={me}
@@ -281,7 +281,7 @@ export default function MapHome() {
                   }}
                 >
                   <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-bold ${s.geocodeStatus === 'failed' ? 'bg-red-500/20 text-red-300' : s.status === 'delivered' ? 'bg-neon-500/20 text-neon-400' : 'bg-white/10'}`}>
-                    {s.geocodeStatus === 'failed' ? '!' : s.sequence}
+                    {s.geocodeStatus === 'failed' ? '!' : s.geocodeStatus === 'pending' ? <span className="h-3 w-3 animate-spin rounded-full border-2 border-white/30 border-t-neon-400" /> : s.sequence}
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate">{s.formattedAddress ?? s.rawAddress}</span>

@@ -46,6 +46,13 @@ describe('adres-autocomplete', () => {
     expect(results[0].lat).toBeCloseTo(52.37, 1);
   });
 
+  it('adres zonder plaats: van meerdere exacte treffers wint de dichtstbijzijnde', async () => {
+    const doc = (plaats: string, lng: number, lat: number) => ({ weergavenaam: `Utrechtsestraat 27, ${plaats}`, straatnaam: 'Utrechtsestraat', huisnummer: 27, woonplaatsnaam: plaats, postcode: '1017VH', centroide_ll: `POINT(${lng} ${lat})` });
+    const fetchFn = (async () => json({ response: { docs: [doc('Alkmaar', 4.75, 52.63), doc('Amsterdam', 4.9, 52.36), doc('Utrecht', 5.12, 52.09)] } })) as unknown as FetchLike;
+    const r = await new PdokGeocoder(fetchFn).geocode(parseAddressLine('Utrechtsestraat 27'), { near: { lat: 52.37, lng: 4.9 } });
+    expect(r.city).toBe('Amsterdam');
+  });
+
   it('mock-autocomplete en gekozen adressen hoeven niet opnieuw opgezocht te worden', async () => {
     const m = new MockGeocoder();
     const [s] = await m.suggest('Kerkstraat 10, Amsterdam');

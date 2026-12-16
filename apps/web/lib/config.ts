@@ -2,8 +2,11 @@
 export const publicConfig = {
   supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_URL ?? '',
   supabaseAnonKey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? '',
-  tileUrl: process.env.NEXT_PUBLIC_MAP_TILE_URL ?? 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
-  tileAttribution: process.env.NEXT_PUBLIC_MAP_ATTRIBUTION ?? '&copy; OpenStreetMap-bijdragers &copy; CARTO',
+  // OpenStreetMap-tegels werken zonder sleutel. Voor veel gebruikers: een eigen tegelprovider (MapTiler, Stadia) instellen.
+  tileUrl: process.env.NEXT_PUBLIC_MAP_TILE_URL || 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+  tileAttribution: process.env.NEXT_PUBLIC_MAP_ATTRIBUTION || '&copy; OpenStreetMap-bijdragers',
+  /** Lichte tegels donker weergeven (nachtstand zoals Waze/Google Maps). */
+  tileDark: (process.env.NEXT_PUBLIC_MAP_DARK ?? 'true') !== 'false',
 };
 
 export const isSupabaseEnabled = () => !!publicConfig.supabaseUrl && !!publicConfig.supabaseAnonKey;

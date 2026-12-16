@@ -1,7 +1,7 @@
 import { addressKey } from '../address/dedupe';
 import { formatAddress, parseAddressLine } from '../address/parser';
 import type { LatLng, ParsedAddress } from '../types';
-import { sleep } from '../util';
+import { haversineM, sleep } from '../util';
 
 export interface GeocodeResult {
   lat: number;
@@ -62,6 +62,23 @@ const FAILED = (provider: string, formatted = ''): GeocodeResult => ({
   provider,
 });
 
+function pdokPoint(d: any): LatLng | undefined {
+  const m = /POINT\(([-\d.]+) ([-\d.]+)\)/.exec(d?.centroide_ll ?? '');
+  return m ? { lng: Number(m[1]), lat: Number(m[2]) } : undefined;
+}
+
+/** Het PDOK-document dat het dichtst bij `near` ligt. */
+function closest(docs: any[], near: LatLng): any {
+  let best = docs[0], bd = Infinity;
+  for (const d of docs) {
+    const p = pdokPoint(d);
+    if (!p) continue;
+    const dist = haversineM(p, near);
+    if (dist < bd) { bd = dist; best = d; }
+  }
+  return best;
+}
+
 /**
  * PDOK Locatieserver — officiële, gratis geocoder van de Nederlandse overheid (BAG-gegevens).
  * Geen API-sleutel nodig. https://api.pdok.nl/bzk/locatieserver/search/v3_1/ui/
@@ -76,8 +93,8 @@ export class PdokGeocoder implements Geocoder {
     return opts?.near ? `&lat=${opts.near.lat.toFixed(5)}&lon=${opts.near.lng.toFixed(5)}` : '';
   }
 
-  private async search(q: string, opts?: GeocodeOptions): Promise<any[]> {
-    const url = `${this.baseUrl}/free?q=${encodeURIComponent(q)}&fq=type:adres&rows=5&fl=weergavenaam,straatnaam,huisnummer,huisletter,huisnummertoevoeging,postcode,woonplaatsnaam,centroide_ll,score${this.near(opts)}`;
+  private async search(q: string, opts?: GeocodeOptions, rows = 5): Promise<any[]> {
+    const url = `${this.baseUrl}/free?q=${encodeURIComponent(q)}&fq=type:adres&rows=${rows}&fl=weergavenaam,straatnaam,huisnummer,huisletter,huisnummertoevoeging,postcode,woonplaatsnaam,centroide_ll,score${this.near(opts)}`;
     const res = await this.fetchFn(url);
     if (!res.ok) throw new GeocodeError(`PDOK gaf status ${res.status}`, res.status >= 500 || res.status === 429);
     const body = await res.json();
@@ -100,10 +117,13 @@ export class PdokGeocoder implements Geocoder {
     if (!queries.length) queries.push(formatAddress(a) || a.raw);
 
     let fallback: { doc: any; docs: any[] } | undefined;
+    // Zonder postcode en plaats: van de exacte treffers de dichtstbijzijnde nemen (PDOK weegt de buurt maar licht mee).
+    const unplaced = !a.postalCode && !a.city && !!opts?.near;
     for (const q of queries) {
-      const docs = await this.search(q, opts);
+      const docs = await this.search(q, opts, unplaced ? 20 : 5);
       if (!docs.length) continue;
-      const exact = docs.find((d) => this.numberMatches(d, a) && this.streetMatches(d, a));
+      const matches = docs.filter((d) => this.numberMatches(d, a) && this.streetMatches(d, a));
+      const exact = unplaced && matches.length > 1 ? closest(matches, opts!.near!) : matches[0];
       if (exact) return this.toResult(exact, docs, a, true);
       if (!fallback) fallback = { doc: docs[0], docs };
     }

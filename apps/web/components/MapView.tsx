@@ -44,8 +44,9 @@ export default function MapView({ route, me, leg, selectedStopId, onSelectStop, 
   useEffect(() => {
     if (!el.current || map.current) return;
     map.current = L.map(el.current, { zoomControl: false, attributionControl: true }).setView([52.37, 4.9], 11);
-    L.control.zoom({ position: 'bottomright' }).addTo(map.current);
-    L.tileLayer(publicConfig.tileUrl, { attribution: publicConfig.tileAttribution, maxZoom: 19, subdomains: 'abcd' }).addTo(map.current);
+    // Op touchscreens zoom je met twee vingers; zoomknoppen alleen met muis.
+    if (window.matchMedia('(pointer: fine)').matches) L.control.zoom({ position: 'bottomright' }).addTo(map.current);
+    L.tileLayer(publicConfig.tileUrl, { attribution: publicConfig.tileAttribution, maxZoom: 19, subdomains: 'abcd', className: publicConfig.tileDark ? 'sr-dark-tiles' : '' }).addTo(map.current);
     layers.current = L.layerGroup().addTo(map.current);
     return () => {
       map.current?.remove();

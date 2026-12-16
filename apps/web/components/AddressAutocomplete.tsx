@@ -101,17 +101,21 @@ export function AddressAutocomplete({ onSelect, near, placeholder = 'Zoek een ad
       inputRef.current?.focus();
       return;
     }
+    // Veld meteen leegmaken (of de keuze tonen), zodat je direct het volgende adres kunt typen
+    // terwijl de exacte locatie op de achtergrond wordt opgehaald.
+    seq.current++;
+    if (clearOnSelect) {
+      setText('');
+      setCityHint('');
+    } else setText(s.label);
+    setItems([]);
+    setOpen(false);
     try {
       const { result } = await api.place(s.id);
       onSelect(placeToAddress(result, s.label), s.label);
-      if (clearOnSelect) {
-        setText('');
-        setCityHint('');
-      } else setText(s.label);
-      setItems([]);
-      setOpen(false);
-    } catch (e) {
-      setError((e as Error).message);
+    } catch {
+      // Ophalen mislukt: toch toevoegen; het adres wordt dan gewoon opgezocht.
+      onSelect(parseAddressLine(s.label), s.label);
     }
   };
 
