@@ -9,4 +9,7 @@ export const publicConfig = {
   tileDark: (process.env.NEXT_PUBLIC_MAP_DARK ?? 'true') !== 'false',
 };
 
-export const isSupabaseEnabled = () => !!publicConfig.supabaseUrl && !!publicConfig.supabaseAnonKey;
+/** NEXT_PUBLIC_AUTH_MODE=none: geen login; gegevens blijven op het toestel (persoonlijk gebruik). */
+export const authDisabled = process.env.NEXT_PUBLIC_AUTH_MODE === 'none';
+
+export const isSupabaseEnabled = () => !authDisabled && !!publicConfig.supabaseUrl && !!publicConfig.supabaseAnonKey;

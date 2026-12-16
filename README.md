@@ -129,6 +129,7 @@ Zonder enige configuratie start alles in **lokale mockmodus**: geen login, gegev
 | `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` | voor foto-scan | Nodig voor **rittenlijst scannen** (Claude vision) en optioneel voor natuurlijker geformuleerde assistent-antwoorden (standaard `claude-opus-5-5`). Zonder key: scan-knop geeft een duidelijke melding, assistent werkt regelgebaseerd. |
 | `ANTHROPIC_SCAN_MODEL` | optioneel | Ander model alleen voor de foto-scan. |
 | `NEXT_PUBLIC_MAP_TILE_URL`, `NEXT_PUBLIC_MAP_ATTRIBUTION`, `NEXT_PUBLIC_MAP_DARK` | optioneel | Kaarttegels (standaard OpenStreetMap, donker weergegeven). Bij veel gebruik: eigen tegelprovider (MapTiler/Stadia) i.v.m. de OSM-gebruiksvoorwaarden. |
+| `NEXT_PUBLIC_AUTH_MODE` | nee | `none` = geen login (persoonlijk gebruik): gegevens blijven op het toestel, de plan-API is open (begrensd per IP). Leeg = inloggen met Supabase en synchroniseren. iOS: `EXPO_PUBLIC_AUTH_MODE`. |
 | `ALLOW_LOCAL_MODE` | nee | Alleen voor lokaal testen van een productiebuild zónder Supabase. In productie nooit zetten. |
 
 ### iOS-app (`apps/mobile/.env`)

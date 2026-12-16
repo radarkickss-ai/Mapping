@@ -74,7 +74,7 @@ export default function AccountPage() {
               </div>
             </>
           ) : (
-            <p className="text-sm text-white/60">Lokale modus: geen account. Configureer Supabase (zie README) voor inloggen en synchronisatie tussen telefoon en computer.</p>
+            <p className="text-sm text-white/60">Je gebruikt SwiftRoute zonder account: je routes worden alleen op dit toestel bewaard. Tip: zet de app op je beginscherm (Safari → Deel → Zet op beginscherm), dan blijven je gegevens bewaard. Inloggen en synchroniseren kan weer aan via NEXT_PUBLIC_AUTH_MODE (zie README).</p>
           )}
         </section>
         <section className="card space-y-3 p-5">
