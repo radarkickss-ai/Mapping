@@ -1,7 +1,7 @@
 import { addressKey } from '../address/dedupe';
-import { formatAddress } from '../address/parser';
-import type { ParsedAddress } from '../types';
-import { sleep } from '../util';
+import { formatAddress, parseAddressLine } from '../address/parser';
+import type { LatLng, ParsedAddress } from '../types';
+import { haversineM, sleep } from '../util';
 
 export interface GeocodeResult {
   lat: number;
@@ -9,6 +9,7 @@ export interface GeocodeResult {
   formattedAddress: string;
   street?: string;
   houseNumber?: string;
+  houseNumberAddition?: string;
   postalCode?: string;
   city?: string;
   /** 0..1 */
@@ -25,7 +26,24 @@ export interface Geocoder {
   readonly isMock: boolean;
   /** Maximaal aantal verzoeken per seconde (gebruiksvoorwaarden). */
   readonly maxRps: number;
-  geocode(address: ParsedAddress): Promise<GeocodeResult>;
+  /** `near`: voorkeur voor resultaten in de buurt (bijv. de startlocatie) bij onvolledige adressen. */
+  geocode(address: ParsedAddress, opts?: GeocodeOptions): Promise<GeocodeResult>;
+  /** Adressuggesties terwijl de gebruiker typt (autocomplete). */
+  suggest?(query: string, opts?: GeocodeOptions): Promise<AddressSuggestion[]>;
+  /** Volledig adres + coördinaten bij een gekozen suggestie. */
+  place?(id: string): Promise<GeocodeResult>;
+}
+
+export interface GeocodeOptions {
+  near?: LatLng;
+}
+
+export interface AddressSuggestion {
+  id: string;
+  /** Weergave, bijv. "Damrak 1, 1012LG Amsterdam". */
+  label: string;
+  /** address = compleet adres; street = alleen straat (huisnummer nog invullen). */
+  kind: 'address' | 'street';
 }
 
 export type FetchLike = (input: string, init?: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal }) => Promise<{
@@ -44,6 +62,23 @@ const FAILED = (provider: string, formatted = ''): GeocodeResult => ({
   provider,
 });
 
+function pdokPoint(d: any): LatLng | undefined {
+  const m = /POINT\(([-\d.]+) ([-\d.]+)\)/.exec(d?.centroide_ll ?? '');
+  return m ? { lng: Number(m[1]), lat: Number(m[2]) } : undefined;
+}
+
+/** Het PDOK-document dat het dichtst bij `near` ligt. */
+function closest(docs: any[], near: LatLng): any {
+  let best = docs[0], bd = Infinity;
+  for (const d of docs) {
+    const p = pdokPoint(d);
+    if (!p) continue;
+    const dist = haversineM(p, near);
+    if (dist < bd) { bd = dist; best = d; }
+  }
+  return best;
+}
+
 /**
  * PDOK Locatieserver — officiële, gratis geocoder van de Nederlandse overheid (BAG-gegevens).
  * Geen API-sleutel nodig. https://api.pdok.nl/bzk/locatieserver/search/v3_1/ui/
@@ -54,8 +89,12 @@ export class PdokGeocoder implements Geocoder {
   readonly maxRps = 10;
   constructor(private fetchFn: FetchLike = fetch as unknown as FetchLike, private baseUrl = 'https://api.pdok.nl/bzk/locatieserver/search/v3_1') {}
 
-  private async search(q: string): Promise<any[]> {
-    const url = `${this.baseUrl}/free?q=${encodeURIComponent(q)}&fq=type:adres&rows=5&fl=weergavenaam,straatnaam,huisnummer,huisletter,huisnummertoevoeging,postcode,woonplaatsnaam,centroide_ll,score`;
+  private near(opts?: GeocodeOptions) {
+    return opts?.near ? `&lat=${opts.near.lat.toFixed(5)}&lon=${opts.near.lng.toFixed(5)}` : '';
+  }
+
+  private async search(q: string, opts?: GeocodeOptions, rows = 5): Promise<any[]> {
+    const url = `${this.baseUrl}/free?q=${encodeURIComponent(q)}&fq=type:adres&rows=${rows}&fl=weergavenaam,straatnaam,huisnummer,huisletter,huisnummertoevoeging,postcode,woonplaatsnaam,centroide_ll,score${this.near(opts)}`;
     const res = await this.fetchFn(url);
     if (!res.ok) throw new GeocodeError(`PDOK gaf status ${res.status}`, res.status >= 500 || res.status === 429);
     const body = await res.json();
@@ -69,7 +108,7 @@ export class PdokGeocoder implements Geocoder {
    *     straat + huisnummer + plaats.
    * Een resultaat waarvan straat én plaats niet overeenkomen, telt als "niet gevonden".
    */
-  async geocode(a: ParsedAddress): Promise<GeocodeResult> {
+  async geocode(a: ParsedAddress, opts?: GeocodeOptions): Promise<GeocodeResult> {
     if (a.country !== 'NL') return FAILED(this.name, a.raw);
     const queries: string[] = [];
     const num = `${a.houseNumber ?? ''}${a.houseNumberAddition ? ' ' + a.houseNumberAddition : ''}`.trim();
@@ -78,16 +117,46 @@ export class PdokGeocoder implements Geocoder {
     if (!queries.length) queries.push(formatAddress(a) || a.raw);
 
     let fallback: { doc: any; docs: any[] } | undefined;
+    // Zonder postcode en plaats: van de exacte treffers de dichtstbijzijnde nemen (PDOK weegt de buurt maar licht mee).
+    const unplaced = !a.postalCode && !a.city && !!opts?.near;
     for (const q of queries) {
-      const docs = await this.search(q);
+      const docs = await this.search(q, opts, unplaced ? 20 : 5);
       if (!docs.length) continue;
-      const exact = docs.find((d) => this.numberMatches(d, a) && this.streetMatches(d, a));
+      const matches = docs.filter((d) => this.numberMatches(d, a) && this.streetMatches(d, a));
+      const exact = unplaced && matches.length > 1 ? closest(matches, opts!.near!) : matches[0];
       if (exact) return this.toResult(exact, docs, a, true);
       if (!fallback) fallback = { doc: docs[0], docs };
     }
     if (!fallback) return FAILED(this.name, a.raw);
     const plausible = this.streetMatches(fallback.doc, a) || this.cityMatches(fallback.doc, a);
     return plausible ? this.toResult(fallback.doc, fallback.docs, a, false) : FAILED(this.name, a.raw);
+  }
+
+  /** Autocomplete via de PDOK suggest-service: adressen én straten, dichtbij eerst. */
+  async suggest(query: string, opts?: GeocodeOptions): Promise<AddressSuggestion[]> {
+    const q = query.trim();
+    if (q.length < 3) return [];
+    // Met een huisnummer in de invoer alleen volledige adressen; anders ook straten.
+    const types = /\d/.test(q) ? 'type:adres' : 'type:(adres OR weg)';
+    const url = `${this.baseUrl}/suggest?q=${encodeURIComponent(q)}&fq=${encodeURIComponent(types)}&rows=8${this.near(opts)}`;
+    const res = await this.fetchFn(url);
+    if (!res.ok) throw new GeocodeError(`PDOK suggest gaf status ${res.status}`, res.status >= 500 || res.status === 429);
+    const docs: any[] = (await res.json())?.response?.docs ?? [];
+    return docs.map((d) => ({ id: String(d.id), label: String(d.weergavenaam), kind: d.type === 'weg' ? 'street' : 'address' }));
+  }
+
+  async place(id: string): Promise<GeocodeResult> {
+    if (!/^[a-z]{3}-[0-9a-f]{16,64}$/i.test(id)) return FAILED(this.name, id);
+    const res = await this.fetchFn(`${this.baseUrl}/lookup?id=${encodeURIComponent(id)}&fl=id,type,weergavenaam,straatnaam,huisnummer,huisletter,huisnummertoevoeging,postcode,woonplaatsnaam,centroide_ll`);
+    if (!res.ok) throw new GeocodeError(`PDOK lookup gaf status ${res.status}`, res.status >= 500 || res.status === 429);
+    const d = (await res.json())?.response?.docs?.[0];
+    if (!d) return FAILED(this.name, id);
+    const r = this.toResult(d, [d], { raw: d.weergavenaam, country: 'NL' }, d.type === 'adres');
+    if (d.type === 'adres') {
+      const add = [d.huisletter, d.huisnummertoevoeging].filter(Boolean).join('');
+      return { ...r, confidence: 1, houseNumberAddition: add || undefined } as GeocodeResult;
+    }
+    return r;
   }
 
   private norm(s?: string) {
@@ -255,7 +324,23 @@ export class MockGeocoder implements Geocoder {
   readonly name = 'mock';
   readonly isMock = true;
   readonly maxRps = 1000;
-  async geocode(a: ParsedAddress): Promise<GeocodeResult> {
+
+  /** Mock-autocomplete: één suggestie op basis van de eigen parser (gemarkeerd als mock in de UI). */
+  async suggest(query: string, opts?: GeocodeOptions): Promise<AddressSuggestion[]> {
+    const a = parseAddressLine(query);
+    if (query.trim().length < 3 || !a.street) return [];
+    const near = opts?.near ? `${opts.near.lat.toFixed(4)},${opts.near.lng.toFixed(4)}` : '';
+    return [{ id: `mock:${near}:${encodeURIComponent(query.trim())}`, label: formatAddress(a) || a.raw, kind: a.houseNumber ? 'address' : 'street' }];
+  }
+
+  async place(id: string): Promise<GeocodeResult> {
+    const m = /^mock:([^:]*):(.*)$/.exec(id);
+    if (!m) return FAILED(this.name, id);
+    const [lat, lng] = m[1] ? m[1].split(',').map(Number) : [];
+    return this.geocode(parseAddressLine(decodeURIComponent(m[2])), m[1] ? { near: { lat, lng } } : undefined);
+  }
+
+  async geocode(a: ParsedAddress, opts?: GeocodeOptions): Promise<GeocodeResult> {
     let center: [number, number] | undefined;
     let spread = 0.03;
     if (a.postalCode) {
@@ -268,6 +353,7 @@ export class MockGeocoder implements Geocoder {
       }
     }
     if (!center && a.city) center = CITY_CENTROIDS[a.city.toLowerCase()];
+    if (!center && !a.city && opts?.near) center = [opts.near.lat, opts.near.lng];
     if (!center || !a.houseNumber) return FAILED(this.name, a.raw);
     const key = addressKey(a);
     const lat = center[0] + (hashUnit(key, 1) - 0.5) * spread;
@@ -326,6 +412,8 @@ export class MemoryGeocodeCache implements GeocodeCacheStore {
 
 export interface BatchGeocodeOptions {
   cache?: GeocodeCacheStore;
+  /** Voorkeurslocatie voor adressen zonder postcode en plaats (bijv. de startlocatie van de route). */
+  near?: LatLng;
   /** Cache-houdbaarheid; standaard 30 dagen (compatibel met Google-voorwaarden). */
   ttlMs?: number;
   concurrency?: number;
@@ -360,7 +448,9 @@ export async function batchGeocode(
 
   const byKey = new Map<string, number[]>();
   addresses.forEach((a, i) => {
-    const k = `${geocoder.name}:${addressKey(a)}`;
+    // Zonder postcode/plaats hangt het resultaat af van de buurt: neem die (afgerond) mee in de cachesleutel.
+    const area = !a.postalCode && !a.city && opts.near ? `@${opts.near.lat.toFixed(1)},${opts.near.lng.toFixed(1)}` : '';
+    const k = `${geocoder.name}:${addressKey(a)}${area}`;
     byKey.set(k, [...(byKey.get(k) ?? []), i]);
   });
 
@@ -387,7 +477,7 @@ export async function batchGeocode(
           try {
             await throttle();
             stats.apiCalls++;
-            result = await geocoder.geocode(a);
+            result = await geocoder.geocode(a, { near: opts.near });
             break;
           } catch (e) {
             const retryable = e instanceof GeocodeError ? e.retryable : true;

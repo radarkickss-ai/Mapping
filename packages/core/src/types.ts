@@ -50,6 +50,15 @@ export interface ParsedAddress {
   timeWindowEnd?: string; // "HH:MM"
   /** Uit een foto gelezen en (deels) onzeker: laat de bezorger dit adres controleren. */
   needsReview?: boolean;
+  /** Al gekozen via autocomplete: exacte locatie bekend, opnieuw geocoderen is niet nodig. */
+  resolved?: ResolvedLocation;
+}
+
+export interface ResolvedLocation {
+  lat: number;
+  lng: number;
+  formattedAddress: string;
+  provider: string;
 }
 
 export type AddressIssueCode =

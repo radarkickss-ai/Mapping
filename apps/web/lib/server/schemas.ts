@@ -18,7 +18,7 @@ export const parsedAddressSchema = z.object({
   timeWindowEnd: hhmm.optional(),
 });
 
-export const geocodeRequest = z.object({ addresses: z.array(parsedAddressSchema).min(1).max(250) });
+export const geocodeRequest = z.object({ addresses: z.array(parsedAddressSchema).min(1).max(250), near: latLng.optional() });
 
 const stopSchema = z
   .object({

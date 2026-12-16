@@ -139,6 +139,43 @@ describe('app-store (gedeeld door web en iOS)', () => {
     expect(useStore.getState().pendingSync).toBe(0);
   });
 
+  it('gekozen suggesties worden niet opnieuw opgezocht; losse adressen zoeken in hun buurt', async () => {
+    const api = fakeApi();
+    const nears: unknown[] = [];
+    const orig = api.geocodeAll;
+    (api as any).geocodeAll = async (a: any, p: any, near: any) => (nears.push(near), orig(a, p, near));
+    const { useStore } = createAppStore({ api, storage: new MemoryStore(), getSupabase: () => null, isOnline: () => true, storageKey: 'ac' });
+    const route = useStore.getState().newRoute({ name: 'AC' });
+    const picked = { ...parseAddressLine('Damrak 1, 1012 LG Amsterdam'), resolved: { lat: 52.3771, lng: 4.898, formattedAddress: 'Damrak 1, 1012LG Amsterdam', provider: 'pdok' } };
+    await useStore.getState().importAddresses(route.id, [picked, parseAddressLine('Kerkstraat 10')]);
+    const stops = useStore.getState().routes[0].stops;
+    expect(stops[0]).toMatchObject({ lat: 52.3771, lng: 4.898, geocodeStatus: 'ok', geocodeConfidence: 1 });
+    expect(api.calls.filter((c) => c === 'geocode')).toHaveLength(1); // alleen het losse adres
+    expect(nears[0]).toEqual({ lat: 52.3771, lng: 4.898 });
+  });
+
+  it('snel achter elkaar adressen toevoegen: er gaat niets verloren', async () => {
+    const api = fakeApi();
+    const orig = api.geocodeAll;
+    let n = 0;
+    // het eerste adres is het traagst, zodat de verzoeken door elkaar heen lopen
+    (api as any).geocodeAll = async (...args: any[]) => { const delay = [60, 10, 30, 0][n++ % 4]; await new Promise((r) => setTimeout(r, delay)); return (orig as any)(...args); };
+    const { useStore } = createAppStore({ api, storage: new MemoryStore(), getSupabase: () => null, isOnline: () => true, storageKey: 'fast' });
+    const route = useStore.getState().newRoute({ name: 'F', start: { label: 'D', lat: 52.37, lng: 4.9 } });
+    const lines = ['Damrak 1, 1012 LG Amsterdam', 'Kalverstraat 92, 1012 PH Amsterdam', 'Prinsengracht 263, 1016 GV Amsterdam', 'Overtoom 23, 1054 HA Amsterdam'];
+    await Promise.all(lines.map((l) => useStore.getState().addStopToRoute(route.id, parseAddressLine(l))));
+    const stops = [...useStore.getState().routes[0].stops].sort((a, b) => a.sequence - b.sequence);
+    expect(stops.map((s) => s.street)).toEqual(['Damrak', 'Kalverstraat', 'Prinsengracht', 'Overtoom']);
+    expect(stops.every((s) => s.geocodeStatus === 'ok')).toBe(true);
+    // en een lijst plakken terwijl er nog een los adres wordt opgezocht
+    await Promise.all([
+      useStore.getState().addStopToRoute(route.id, parseAddressLine('Rokin 1, 1012 KK Amsterdam')),
+      useStore.getState().importAddresses(route.id, [parseAddressLine('Spuistraat 4, 1012 TS Amsterdam'), parseAddressLine('Rozengracht 2, 1016 NB Amsterdam')]),
+    ]);
+    expect(useStore.getState().routes[0].stops).toHaveLength(7);
+    expect(new Set(useStore.getState().routes[0].stops.map((s) => s.sequence)).size).toBe(7);
+  });
+
   it('een nieuwe levering in een lopende route wordt gegeocodeerd en ingepland', async () => {
     const { useStore, routeId, api } = await setup();
     await useStore.getState().optimize(routeId);

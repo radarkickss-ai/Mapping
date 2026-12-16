@@ -1,11 +1,12 @@
 'use client';
 import {
-  formatClock, formatDistance, formatDuration, modeLabel, parseAddressLine, translations, type OptimizationMode, type Route, type Stop,
+  formatClock, formatDistance, formatDuration, modeLabel, translations, type OptimizationMode, type Route, type Stop,
 } from '@swiftroute/core';
 import { ArrowDown, ArrowUp, CircleAlert, Lock, Navigation, PackageCheck, Plus, RefreshCw, Sparkles, Trash2, TriangleAlert } from 'lucide-react';
 import Link from 'next/link';
 import { useCallback, useState } from 'react';
 import { useStore } from '@/lib/store';
+import { AddressAutocomplete } from './AddressAutocomplete';
 import { Map } from './Map';
 import { StopCard } from './StopCard';
 import { Empty, ErrorNote, PageHeader, Stat, StatusBadge } from './ui';
@@ -13,25 +14,27 @@ import { Empty, ErrorNote, PageHeader, Stat, StatusBadge } from './ui';
 function FixAddress({ route, stop }: { route: Route; stop: Stop }) {
   const regeocode = useStore((s) => s.regeocodeStop);
   const del = useStore((s) => s.deleteStop);
-  const [value, setValue] = useState(stop.formattedAddress ?? stop.rawAddress);
   const [busy, setBusy] = useState(false);
   return (
-    <form
-      className="flex flex-wrap items-center gap-2"
-      onSubmit={async (e) => {
-        e.preventDefault();
-        setBusy(true);
-        try {
-          await regeocode(route.id, stop.id, { ...parseAddressLine(value), notes: stop.notes });
-        } finally {
-          setBusy(false);
-        }
-      }}
-    >
-      <input className="input flex-1 py-2 text-sm" value={value} onChange={(e) => setValue(e.target.value)} />
-      <button className="btn-secondary py-2 text-sm" disabled={busy}>{busy ? '…' : 'Opnieuw zoeken'}</button>
-      <button type="button" className="btn-danger py-2 text-sm" onClick={() => del(route.id, stop.id)}><Trash2 size={14} /></button>
-    </form>
+    <div className="flex flex-wrap items-start gap-2">
+      <AddressAutocomplete
+        className="min-w-0 flex-1"
+        defaultValue={stop.formattedAddress ?? stop.rawAddress}
+        clearOnSelect={false}
+        near={route.start}
+        placeholder="Verbeter het adres…"
+        submitLabel={busy ? '…' : 'Zoek'}
+        onSelect={async (a) => {
+          setBusy(true);
+          try {
+            await regeocode(route.id, stop.id, { ...a, notes: stop.notes, timeWindowStart: stop.timeWindowStart, timeWindowEnd: stop.timeWindowEnd });
+          } finally {
+            setBusy(false);
+          }
+        }}
+      />
+      <button type="button" className="btn-danger py-2.5 text-sm" onClick={() => del(route.id, stop.id)} aria-label="Verwijderen"><Trash2 size={14} /></button>
+    </div>
   );
 }
 
@@ -46,7 +49,6 @@ export function RouteDetail({ route }: { route?: Route }) {
   const setMode = useStore((s) => s.setRouteMode);
   const [selected, setSelected] = useState<string | undefined>();
   const [error, setError] = useState<string | null>(null);
-  const [newAddress, setNewAddress] = useState('');
   const onSelect = useCallback((s: Stop) => setSelected(s.id), []);
 
   if (!route) {
@@ -88,7 +90,7 @@ export function RouteDetail({ route }: { route?: Route }) {
       />
 
       {problems.length > 0 && (
-        <div className="card mb-6 border-amber-500/30 p-4">
+        <div className="card relative z-20 mb-6 border-amber-500/30 p-4">
           <div className="mb-3 flex items-center gap-2 font-semibold text-amber-300">
             <CircleAlert size={18} /> {problems.length} adres(sen) controleren vóór de route wordt berekend
           </div>
@@ -96,6 +98,7 @@ export function RouteDetail({ route }: { route?: Route }) {
             {problems.map((s) => (
               <li key={s.id}>
                 <div className="mb-1 text-xs text-white/50">
+                  <span className="text-white/40">Tik op het veld voor suggesties · </span>
                   {s.geocodeError ? 'Geocoder was niet bereikbaar — probeer opnieuw' : s.geocodeStatus === 'failed' ? 'Niet gevonden' : 'Onzeker resultaat — controleer'}: “{s.rawAddress}”
                 </div>
                 <FixAddress route={route} stop={s} />
@@ -163,19 +166,15 @@ export function RouteDetail({ route }: { route?: Route }) {
           <Map route={route} selectedStopId={selected} onSelectStop={onSelect} className="h-[480px] w-full overflow-hidden rounded-2xl" />
           {selectedStop && <StopCard route={route} stop={selectedStop} onClose={() => setSelected(undefined)} />}
         </div>
-        <div className="card flex max-h-[720px] flex-col overflow-hidden">
-          <form
-            className="flex gap-2 border-b border-white/5 p-3"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!newAddress.trim()) return;
-              void run(() => addStop(route.id, parseAddressLine(newAddress)));
-              setNewAddress('');
-            }}
-          >
-            <input className="input py-2 text-sm" placeholder="Levering toevoegen…" value={newAddress} onChange={(e) => setNewAddress(e.target.value)} />
-            <button className="btn-primary px-3 py-2"><Plus size={18} /></button>
-          </form>
+        <div className="card relative z-10 flex max-h-[720px] flex-col">
+          <div className="border-b border-white/5 p-3">
+            <AddressAutocomplete
+              near={route.start}
+              placeholder="Levering toevoegen…"
+              submitLabel={<Plus size={18} />}
+              onSelect={(a) => void run(() => addStop(route.id, a))}
+            />
+          </div>
           <ul className="flex-1 divide-y divide-white/5 overflow-y-auto">
             {stops.map((s, i) => (
               <li key={s.id} className={`flex items-center gap-3 px-3 py-2.5 ${s.id === selected ? 'bg-white/5' : ''}`}>

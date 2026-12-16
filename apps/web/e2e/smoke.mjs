@@ -16,9 +16,10 @@ page.on('pageerror', (e) => errors.push(e.message));
 const step = async (name, fn) => { await fn(); console.log('✓', name); if (shots) await page.screenshot({ path: `${shots}/${name}.png` }); };
 
 await step('01-login', async () => {
+  // Zonder login (lokale modus / NEXT_PUBLIC_AUTH_MODE=none) stuurt /login direct door naar de kaart.
   await page.goto(`${BASE}/login`);
-  await page.getByText('Doorgaan in lokale modus').click();
   await page.waitForURL(`${BASE}/`);
+  await page.getByRole('combobox').first().waitFor();
 });
 await step('02-adressen', async () => {
   await page.goto(`${BASE}/routes/new`);
@@ -41,7 +42,8 @@ await step('03-geimporteerd', async () => {
 });
 await step('04-geoptimaliseerd', async () => {
   // onvindbaar adres verwijderen via het correctieblok
-  await page.locator('form:has(button:has-text("Opnieuw zoeken")) button.btn-danger').first().click();
+  await page.getByText(/Tik op het veld voor suggesties/).first().waitFor();
+  await page.getByRole('button', { name: 'Verwijderen' }).first().click();
   await page.getByRole('button', { name: /Optimaliseer route/ }).click();
   await page.getByText('Geoptimaliseerd', { exact: true }).waitFor({ timeout: 30000 });
   await page.getByText(/MOCKMODUS/).first().waitFor();
@@ -61,7 +63,7 @@ await step('06-leveringen', async () => {
   await page.getByText(/1 mislukt/).waitFor();
 });
 await step('07-dashboard', async () => {
-  await page.goto(`${BASE}/`);
+  await page.goto(`${BASE}/dashboard`);
   await page.getByText('Totaal pakketten').waitFor();
 });
 await step('08-assistent', async () => {
@@ -95,8 +97,43 @@ await step('10-rittenlijst-scan', async () => {
   if (sent.length !== 1 || sent[0].images.length !== 1 || sent[0].images[0].data.length < 1000) throw new Error('Foto niet correct verstuurd');
   await page.getByText(/Onzeker uit de foto gelezen/).first().waitFor();
   await page.getByRole('button', { name: /Plan mijn route/ }).click();
-  await page.waitForURL(/\/routes\/.+imported=6/);
-  await page.getByText('Geoptimaliseerd', { exact: true }).waitFor({ timeout: 30000 });
+  // na plannen terug naar de kaart, met de route klaar om te starten
+  await page.waitForURL(`${BASE}/`);
+  await page.getByText('6 stops').waitFor({ timeout: 30000 });
+  await page.getByRole('button', { name: 'Start' }).waitFor({ timeout: 30000 });
+});
+await step('11-adres-autocomplete', async () => {
+  await page.goto(`${BASE}/routes/new`);
+  await page.getByRole('button', { name: 'Adres zoeken' }).click();
+  const input = page.getByRole('combobox').first();
+  await input.fill('Kerkstraat 10, 1017 GB Amsterdam');
+  await page.getByRole('option').first().waitFor();
+  await page.getByRole('option').first().click();
+  await page.getByText('1 adressen').waitFor();
+  // onvolledig adres (zonder postcode/plaats) mag, met Enter
+  await input.fill('Damrak 1');
+  await input.press('Escape');
+  await page.locator('form:has([role=combobox]) button').first().click();
+  await page.getByText('2 adressen').waitFor();
+  await page.getByText(/we zoeken in de buurt van je startlocatie/).waitFor();
+});
+await step('12-kaart-snel-invoeren', async () => {
+  // Hoofdscherm zoals Google Maps: adressen snel achter elkaar in de zoekbalk, daarna optimaliseren en starten.
+  await page.goto(`${BASE}/`);
+  await page.getByRole('button', { name: /Nieuwe route beginnen/ }).click().catch(() => {});
+  page.once('dialog', (d) => d.accept());
+  await page.evaluate(() => {});
+  const search = page.getByRole('combobox').first();
+  for (const a of ['Damrak 5, 1012 LG Amsterdam', 'Kerkstraat 12, 1017 GB Amsterdam', 'Overtoom 30, 1054 HA Amsterdam']) {
+    await search.fill(a);
+    await page.getByRole('option').first().waitFor();
+    await search.press('Enter');
+  }
+  if (!(await search.evaluate((el) => el === document.activeElement))) throw new Error('zoekbalk verloor focus');
+  await page.getByRole('button', { name: /Optimaliseer route/ }).click();
+  await page.getByRole('button', { name: 'Start' }).waitFor({ timeout: 30000 });
+  await page.getByRole('button', { name: 'Menu' }).click();
+  await page.getByRole('link', { name: /Dashboard/ }).waitFor();
 });
 await step('09-mobiel', async () => {
   await page.setViewportSize({ width: 390, height: 844 });

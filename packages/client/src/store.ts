@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
-  addStop, applyGeocode, changeStopStatus, createRoute, DEFAULT_SETTINGS, moveStop, OfflineQueue, removeStop, stopFromAddress, updateStop,
-  type DeliveryStatus, type KeyValueStore, type ParsedAddress, type ProofOfDelivery, type Route, type RouteEvent, type Stop, type UserSettings,
+  addStop, applyGeocode, resolvedToGeocode, changeStopStatus, createRoute, DEFAULT_SETTINGS, moveStop, OfflineQueue, removeStop, stopFromAddress, updateStop,
+  type DeliveryStatus, type GeocodeResult, type KeyValueStore, type LatLng, type ParsedAddress, type ProofOfDelivery, type Route, type RouteEvent, type Stop, type UserSettings,
 } from '@swiftroute/core';
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
@@ -76,6 +76,30 @@ export function createAppStore(deps: StoreDeps) {
             void get().flush();
           }
         };
+        /** Zoekgebied voor onvolledige adressen: startlocatie, anders het midden van de bestaande stops, anders de standaardstart. */
+        const nearFor = (routeId: string): LatLng | undefined => {
+          const r = get().routes.find((x) => x.id === routeId);
+          if (r?.start) return { lat: r.start.lat, lng: r.start.lng };
+          const pts = (r?.stops ?? []).filter((x) => x.lat !== undefined);
+          if (pts.length) return { lat: pts.reduce((a, x) => a + x.lat!, 0) / pts.length, lng: pts.reduce((a, x) => a + x.lng!, 0) / pts.length };
+          const d = get().settings.defaultStart;
+          return d ? { lat: d.lat, lng: d.lng } : undefined;
+        };
+        /** Geocodeer alleen adressen die nog niet via autocomplete zijn gekozen. */
+        const geocodeMixed = async (addresses: ParsedAddress[], near?: LatLng, onProgress?: (d: number, t: number) => void) => {
+          const todo = addresses.map((a, i) => ({ a, i })).filter(({ a }) => !a.resolved);
+          // Geen startlocatie? Dan de buurt van de adressen die al via autocomplete zijn gekozen.
+          const known = addresses.filter((a) => a.resolved).map((a) => a.resolved!);
+          if (!near && known.length) near = { lat: known.reduce((x, k) => x + k.lat, 0) / known.length, lng: known.reduce((x, k) => x + k.lng, 0) / known.length };
+          const results: GeocodeResult[] = addresses.map((a) => resolvedToGeocode(a)!);
+          let mock = false;
+          if (todo.length) {
+            const r = await geocodeAll(todo.map((t) => t.a), onProgress, near);
+            todo.forEach((t, k) => (results[t.i] = r.results[k]));
+            mock = r.mock;
+          }
+          return { results, mock };
+        };
         return {
           userId: 'local-user',
           routes: [],
@@ -100,31 +124,40 @@ export function createAppStore(deps: StoreDeps) {
           setActive: (id) => set({ activeRouteId: id }),
   
           importAddresses: async (routeId, addresses, onProgress) => {
-            set({ busy: 'Adressen geocoderen…' });
+            set({ busy: 'Adressen opzoeken…' });
             try {
-              const route = getRoute(routeId);
-              const startSeq = Math.max(0, ...route.stops.map((s) => s.sequence));
-              const { results, mock } = await geocodeAll(addresses, onProgress);
-              const stops = addresses.map((a, i) =>
-                applyGeocode(stopFromAddress(routeId, a, startSeq + i + 1, get().settings.defaultServiceTimeSec), results[i]),
-              );
-              save({ ...route, stops: [...route.stops, ...stops], status: 'draft', metrics: undefined, comparison: undefined, geometry: undefined, version: route.version + 1, updatedAt: new Date().toISOString() });
+              const { results, mock } = await geocodeMixed(addresses, nearFor(routeId), onProgress);
+              // Altijd de nieuwste versie van de route gebruiken: tijdens het opzoeken kunnen er al
+              // andere adressen zijn toegevoegd (snel achter elkaar invoeren).
+              const latest = getRoute(routeId);
+              const startSeq = Math.max(0, ...latest.stops.map((s) => s.sequence));
+              const startOrig = Math.max(0, ...latest.stops.map((s) => s.originalSequence));
+              const stops = addresses.map((a, i) => ({
+                ...applyGeocode(stopFromAddress(routeId, a, startSeq + i + 1, get().settings.defaultServiceTimeSec), results[i]),
+                originalSequence: startOrig + i + 1,
+              }));
+              save({ ...latest, stops: [...latest.stops, ...stops], status: latest.status === 'active' ? 'active' : 'draft', metrics: latest.status === 'active' ? latest.metrics : undefined, comparison: undefined, geometry: latest.status === 'active' ? latest.geometry : undefined, version: latest.version + 1, updatedAt: new Date().toISOString() });
               return { failed: results.filter((r) => r.status === 'failed').length, mock };
             } finally {
               set({ busy: undefined });
             }
           },
           addStopToRoute: async (routeId, a) => {
+            // Direct tonen (nog zonder locatie), daarna aanvullen met het opzoekresultaat.
             const { route, stop } = addStop(getRoute(routeId), a, get().settings.defaultServiceTimeSec);
-            const { results } = await geocodeAll([a]);
-            const geocoded = applyGeocode(stop, results[0]);
-            save({ ...route, stops: route.stops.map((s) => (s.id === stop.id ? geocoded : s)) });
+            save(route);
+            const { results } = await geocodeMixed([a], nearFor(routeId));
+            const latest = get().routes.find((r) => r.id === routeId);
+            const current = latest?.stops.find((s) => s.id === stop.id);
+            if (!latest || !current) return; // intussen verwijderd
+            const geocoded = applyGeocode(current, results[0]);
+            save({ ...latest, stops: latest.stops.map((s) => (s.id === stop.id ? geocoded : s)) });
             // In een lopende route direct herberekenen zodat de nieuwe levering wordt ingepland.
-            if (['active', 'optimized'].includes(route.status) && geocoded.geocodeStatus !== 'failed') await get().reoptimize(routeId);
+            if (latest.status === 'active' && geocoded.geocodeStatus !== 'failed') await get().reoptimize(routeId);
           },
           editStop: (routeId, stopId, patch) => save(updateStop(getRoute(routeId), stopId, patch)),
           regeocodeStop: async (routeId, stopId, a) => {
-            const { results } = await geocodeAll([a]);
+            const { results } = await geocodeMixed([a], nearFor(routeId));
             const route = getRoute(routeId);
             const stop = route.stops.find((s) => s.id === stopId)!;
             const fresh = { ...stopFromAddress(routeId, a, stop.sequence), id: stop.id, originalSequence: stop.originalSequence, status: stop.status, version: stop.version };

@@ -189,8 +189,9 @@ export function validateAddress(a: ParsedAddress): AddressIssue[] {
   }
   if (!a.houseNumber) issues.push({ code: 'missing_house_number', message: 'Huisnummer ontbreekt.', severity: 'error' });
   if (!a.street && !a.postalCode) issues.push({ code: 'missing_street', message: 'Straatnaam ontbreekt.', severity: 'error' });
-  if (!a.postalCode && !a.city) {
-    issues.push({ code: 'missing_postal_code_and_city', message: 'Postcode en plaats ontbreken.', severity: 'error' });
+  if (!a.postalCode && !a.city && !a.resolved) {
+    // Geen fout: we zoeken het adres in de buurt van de startlocatie en laten kiezen bij twijfel.
+    issues.push({ code: 'missing_postal_code_and_city', message: 'Geen postcode/plaats — we zoeken in de buurt van je startlocatie.', severity: 'warning' });
   }
   if (a.postalCode && a.country === 'NL' && !isValidDutchPostalCode(a.postalCode)) {
     issues.push({ code: 'invalid_postal_code', message: `Ongeldige postcode "${a.postalCode}".`, severity: 'error' });

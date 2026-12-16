@@ -1,6 +1,6 @@
 'use client';
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Logo } from '@/components/Logo';
 import { ErrorNote } from '@/components/ui';
 import { isSupabaseEnabled } from '@/lib/config';
@@ -17,6 +17,10 @@ export default function LoginPage() {
   const [info, setInfo] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const enabled = isSupabaseEnabled();
+  // Zonder login (persoonlijk gebruik) is er niets om in te loggen: direct naar de kaart.
+  useEffect(() => {
+    if (!enabled) router.replace('/');
+  }, [enabled, router]);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();

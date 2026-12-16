@@ -10,6 +10,7 @@ import * as Location from 'expo-location';
 import { useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { Alert, Pressable, Text, View } from 'react-native';
+import { AddressAutocomplete } from '../../src/components/AddressAutocomplete';
 import { Button, Card, Input, Note, Screen, Segmented, s } from '../../src/components/ui';
 import { api, useStore } from '../../src/lib/store';
 import { colors } from '../../src/theme';
@@ -105,7 +106,7 @@ export default function ImportScreen() {
     try {
       let startPlace = start;
       if (startText.trim() && !start) {
-        const { results } = await api.geocode([parseAddressLine(startText)]);
+        const { results } = await api.geocode([parseAddressLine(startText)], settings.defaultStart);
         if (results[0].status === 'failed') throw new Error('Startadres niet gevonden.');
         startPlace = { label: results[0].formattedAddress, lat: results[0].lat, lng: results[0].lng };
       }
@@ -127,7 +128,13 @@ export default function ImportScreen() {
     <Screen title="Adressen">
       <Button title={scanning ? 'Adressen uitlezen…' : '📷 Scan rittenlijst'} onPress={scanList} loading={scanning} big />
       {unreadable.length > 0 && <Note tone="warn" text={`Niet leesbaar, voeg handmatig toe: ${unreadable.join(' · ')}`} />}
+      <Card style={{ gap: 8, zIndex: 20 }}>
+        <Text style={s.label}>Adres zoeken</Text>
+        <AddressAutocomplete near={start ?? settings.defaultStart} placeholder="bijv. damrak 1 of kerkstraat 10 haarlem" onSelect={(a) => add([a])} />
+        <Text style={s.muted}>Niet alles invullen: kies een suggestie of tik op +.</Text>
+      </Card>
       <Card style={{ gap: 10 }}>
+        <Text style={s.label}>Of plak een hele lijst</Text>
         <Input multiline placeholder={'Eén adres per regel\nStraatnaam 10, 1012 AB Amsterdam'} value={text} onChangeText={setText} style={{ minHeight: 120, textAlignVertical: 'top' }} />
         <View style={s.row}>
           <Button title={`Toevoegen${text.trim() ? ` (${splitAddressText(text).length})` : ''}`} onPress={() => { add(splitAddressText(text).map((l) => parseAddressLine(l))); setText(''); }} disabled={!text.trim()} style={{ flex: 1 }} />
@@ -166,7 +173,20 @@ export default function ImportScreen() {
       <Card style={{ gap: 10 }}>
         <Text style={s.label}>Startlocatie</Text>
         <View style={s.row}>
-          <Input placeholder="Adres van depot (optioneel)" value={startText} onChangeText={(t) => { setStartText(t); setStart(undefined); }} style={{ flex: 1 }} />
+          <View style={{ flex: 1 }}>
+            <AddressAutocomplete
+              key={start?.label ?? 'start'}
+              defaultValue={startText}
+              clearOnSelect={false}
+              buttonTitle="✓"
+              near={settings.defaultStart}
+              placeholder="Adres van depot (optioneel)"
+              onSelect={(a, label) => {
+                setStartText(label);
+                setStart(a.resolved ? { label: a.resolved.formattedAddress, lat: a.resolved.lat, lng: a.resolved.lng } : undefined);
+              }}
+            />
+          </View>
           <Button title="📍" variant="secondary" onPress={useMyLocation} />
         </View>
         <Text style={s.label}>Optimalisatie</Text>

@@ -15,11 +15,12 @@ export default function TabsLayout() {
         tabBarLabelStyle: { fontSize: 11, fontWeight: '600' },
       }}
     >
-      <Tabs.Screen name="index" options={{ title: 'Dashboard', tabBarIcon: icon('▦') }} />
-      <Tabs.Screen name="import" options={{ title: 'Adressen', tabBarIcon: icon('＋') }} />
-      <Tabs.Screen name="route" options={{ title: 'Route', tabBarIcon: icon('➤') }} />
+      <Tabs.Screen name="index" options={{ title: 'Kaart', tabBarIcon: icon('◉') }} />
       <Tabs.Screen name="deliveries" options={{ title: 'Leveringen', tabBarIcon: icon('✓') }} />
       <Tabs.Screen name="more" options={{ title: 'Meer', tabBarIcon: icon('⋯') }} />
+      {/* Bereikbaar via het hoofdscherm en Meer, niet als aparte tab. */}
+      <Tabs.Screen name="import" options={{ href: null, title: 'Lijst importeren' }} />
+      <Tabs.Screen name="route" options={{ href: null, title: 'Route' }} />
     </Tabs>
   );
 }

@@ -1,5 +1,6 @@
 import { STATUS_COLORS, statusLabel, type DeliveryStatus } from '@swiftroute/core';
 import * as Haptics from 'expo-haptics';
+import type React from 'react';
 import type { ReactNode } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type TextInputProps, type ViewStyle } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -76,8 +77,8 @@ export function ProgressBar({ pct, failedPct = 0 }: { pct: number; failedPct?: n
   );
 }
 
-export function Input(props: TextInputProps) {
-  return <TextInput placeholderTextColor={colors.faint} {...props} style={[s.input, props.style]} />;
+export function Input({ ref, ...props }: TextInputProps & { ref?: React.Ref<React.ComponentRef<typeof TextInput>> }) {
+  return <TextInput ref={ref} placeholderTextColor={colors.faint} {...props} style={[s.input, props.style]} />;
 }
 
 export function Segmented<T extends string>({ value, options, onChange }: { value: T; options: [T, string][]; onChange: (v: T) => void }) {

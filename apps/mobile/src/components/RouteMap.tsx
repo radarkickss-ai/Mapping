@@ -8,7 +8,7 @@ import { colors } from '../theme';
  * Interactieve kaart (Apple Maps op iOS via react-native-maps).
  * Groen = afgeleverd, oranje = huidige bestemming, blauw = te bezorgen, rood = probleem.
  */
-export function RouteMap({ route, me, leg, onSelect, selectedId, follow, height = 360 }: {
+export function RouteMap({ route, me, leg, onSelect, selectedId, follow, height = 360, fill, bottomInset = 0, topInset = 0 }: {
   route?: Route;
   me?: { lat: number; lng: number } | null;
   leg?: [number, number][];
@@ -16,6 +16,11 @@ export function RouteMap({ route, me, leg, onSelect, selectedId, follow, height 
   selectedId?: string;
   follow?: boolean;
   height?: number | `${number}%`;
+  /** Schermvullend zonder rand (hoofdscherm zoals Apple/Google Maps). */
+  fill?: boolean;
+  /** Ruimte die panelen onder/boven innemen. */
+  bottomInset?: number;
+  topInset?: number;
 }) {
   const ref = useRef<MapView>(null);
   const stops = useMemo(() => (route ? [...route.stops].filter((s) => s.lat !== undefined).sort((a, b) => a.sequence - b.sequence) : []), [route]);
@@ -23,7 +28,7 @@ export function RouteMap({ route, me, leg, onSelect, selectedId, follow, height 
 
   useEffect(() => {
     if (!stops.length || follow) return;
-    ref.current?.fitToCoordinates(stops.map((s) => ({ latitude: s.lat!, longitude: s.lng! })), { edgePadding: { top: 60, bottom: 60, left: 40, right: 40 }, animated: false });
+    ref.current?.fitToCoordinates(stops.map((s) => ({ latitude: s.lat!, longitude: s.lng! })), { edgePadding: { top: 60 + topInset, bottom: 60 + bottomInset, left: 40, right: 40 }, animated: true });
   }, [route?.id, stops.length, follow]);
 
   useEffect(() => {
@@ -32,8 +37,16 @@ export function RouteMap({ route, me, leg, onSelect, selectedId, follow, height 
 
   const initial: Region = { latitude: stops[0]?.lat ?? 52.37, longitude: stops[0]?.lng ?? 4.9, latitudeDelta: 0.08, longitudeDelta: 0.08 };
   return (
-    <View style={{ height, borderRadius: 20, overflow: 'hidden', borderWidth: 1, borderColor: colors.border }}>
-      <MapView ref={ref} style={{ flex: 1 }} initialRegion={initial} userInterfaceStyle="dark" showsUserLocation={!!me} showsCompass>
+    <View style={fill ? { flex: 1 } : { height, borderRadius: 20, overflow: 'hidden', borderWidth: 1, borderColor: colors.border }}>
+      <MapView
+        ref={ref}
+        style={{ flex: 1 }}
+        initialRegion={initial}
+        userInterfaceStyle="dark"
+        showsUserLocation={!!me || fill}
+        showsCompass
+        mapPadding={{ top: topInset, bottom: bottomInset, left: 0, right: 0 }}
+      >
         {route?.geometry && route.geometry.length > 1 && (
           <Polyline coordinates={route.geometry.map(([la, ln]) => ({ latitude: la, longitude: ln }))} strokeColor="rgba(59,130,246,0.45)" strokeWidth={4} />
         )}

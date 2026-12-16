@@ -8,6 +8,11 @@ export type AuthResult = { ok: true; userId: string } | { ok: false; response: R
  * zijn de API's alleen bedoeld voor lokale ontwikkeling en wordt een lokale gebruiker aangenomen.
  */
 export async function requireUser(req: Request): Promise<AuthResult> {
+  // Zonder login (persoonlijk gebruik): elke bezoeker mag de plan-API gebruiken; begrenzing per IP-adres.
+  if (process.env.NEXT_PUBLIC_AUTH_MODE === 'none') {
+    const ip = req.headers.get('x-forwarded-for')?.split(',')[0].trim() || req.headers.get('x-real-ip') || 'onbekend';
+    return { ok: true, userId: `anon:${ip}` };
+  }
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const anon = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
   if (!url || !anon) {

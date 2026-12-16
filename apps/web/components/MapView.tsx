@@ -13,6 +13,10 @@ export interface MapViewProps {
   onSelectStop?: (stop: Stop) => void;
   follow?: boolean;
   className?: string;
+  /** Ruimte (px) die panelen boven/onder/links innemen, zodat stops niet onder een paneel vallen. */
+  padding?: { top?: number; bottom?: number; left?: number };
+  /** Centreer op dit punt (bijv. een gekozen stop). */
+  focus?: { lat: number; lng: number; key: string } | null;
 }
 
 function markerIcon(stop: Stop, current: boolean, selected: boolean) {
@@ -30,7 +34,7 @@ function markerIcon(stop: Stop, current: boolean, selected: boolean) {
  * Interactieve kaart (Leaflet). Groen = afgeleverd, oranje = huidige bestemming, blauw = te bezorgen, rood = probleem.
  * Toont de geoptimaliseerde route, het resterende deel en de GPS-positie.
  */
-export default function MapView({ route, me, leg, selectedStopId, onSelectStop, follow, className }: MapViewProps) {
+export default function MapView({ route, me, leg, selectedStopId, onSelectStop, follow, className, padding, focus }: MapViewProps) {
   const el = useRef<HTMLDivElement>(null);
   const map = useRef<L.Map | null>(null);
   const layers = useRef<L.LayerGroup | null>(null);
@@ -40,8 +44,9 @@ export default function MapView({ route, me, leg, selectedStopId, onSelectStop, 
   useEffect(() => {
     if (!el.current || map.current) return;
     map.current = L.map(el.current, { zoomControl: false, attributionControl: true }).setView([52.37, 4.9], 11);
-    L.control.zoom({ position: 'bottomright' }).addTo(map.current);
-    L.tileLayer(publicConfig.tileUrl, { attribution: publicConfig.tileAttribution, maxZoom: 19, subdomains: 'abcd' }).addTo(map.current);
+    // Op touchscreens zoom je met twee vingers; zoomknoppen alleen met muis.
+    if (window.matchMedia('(pointer: fine)').matches) L.control.zoom({ position: 'bottomright' }).addTo(map.current);
+    L.tileLayer(publicConfig.tileUrl, { attribution: publicConfig.tileAttribution, maxZoom: 19, subdomains: 'abcd', className: publicConfig.tileDark ? 'sr-dark-tiles' : '' }).addTo(map.current);
     layers.current = L.layerGroup().addTo(map.current);
     return () => {
       map.current?.remove();
@@ -82,9 +87,26 @@ export default function MapView({ route, me, leg, selectedStopId, onSelectStop, 
       fitted.current = key;
       const pts = stops.map((s) => [s.lat!, s.lng!] as [number, number]);
       if (route.start) pts.push([route.start.lat, route.start.lng]);
-      m.fitBounds(L.latLngBounds(pts), { padding: [40, 40], maxZoom: 16 });
+      m.fitBounds(L.latLngBounds(pts), {
+        paddingTopLeft: [(padding?.left ?? 0) + 40, (padding?.top ?? 0) + 40],
+        paddingBottomRight: [40, (padding?.bottom ?? 0) + 40],
+        maxZoom: 16,
+      });
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [route, leg, selectedStopId, onSelectStop]);
+
+  useEffect(() => {
+    if (focus && map.current) map.current.setView([focus.lat, focus.lng], Math.max(map.current.getZoom(), 16), { animate: true });
+  }, [focus?.key]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Zonder stops: begin bij de eigen positie (zoals Google Maps).
+  useEffect(() => {
+    if (me && map.current && !route?.stops.some((s) => s.lat !== undefined) && !fitted.current) {
+      map.current.setView([me.lat, me.lng], 14);
+      fitted.current = 'me';
+    }
+  }, [me, route]);
 
   useEffect(() => {
     const m = map.current;

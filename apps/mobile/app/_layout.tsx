@@ -86,6 +86,7 @@ export default function RootLayout() {
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen name="login" options={{ headerShown: false }} />
         <Stack.Screen name="navigate" options={{ title: 'Navigatie', headerBackTitle: 'Terug' }} />
+        <Stack.Screen name="dashboard" options={{ title: 'Dashboard' }} />
         <Stack.Screen name="history" options={{ title: 'Routegeschiedenis' }} />
         <Stack.Screen name="settings" options={{ title: 'Instellingen' }} />
         <Stack.Screen name="account" options={{ title: 'Account' }} />

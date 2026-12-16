@@ -135,7 +135,7 @@ export default function NavigatePage() {
     return (
       <Empty>
         <p>Optimaliseer eerst een route om te navigeren.</p>
-        <Link href="/route" className="btn-primary">Naar route</Link>
+        <Link href="/" className="btn-primary">Naar de kaart</Link>
       </Empty>
     );
   }
@@ -159,12 +159,13 @@ export default function NavigatePage() {
   };
 
   return (
-    <div className="-m-4 flex h-[calc(100dvh-5rem)] flex-col sm:-m-6 lg:h-[calc(100dvh-2rem)]">
+    <div className="fixed inset-0 flex flex-col bg-ink-900">
       <div className="relative flex-1">
         <Map route={route} me={me} leg={leg?.coords} follow={follow} className="h-full w-full" />
-        <div className="absolute inset-x-3 top-3 z-[500] space-y-2">
+        <div className="absolute inset-x-3 top-[max(12px,env(safe-area-inset-top))] z-[500] space-y-2">
           <div className="card p-3">
             <div className="flex items-center gap-3">
+              <Link href="/" className="rounded-xl p-2 text-white/60" aria-label="Terug naar kaart"><X /></Link>
               <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-neon-500 text-ink-900"><Navigation /></div>
               <div className="min-w-0 flex-1">
                 <div className="truncate text-lg font-bold">{upcoming?.instruction ?? (leg ? 'Volg de route' : 'Route ophalen…')}</div>
@@ -179,7 +180,7 @@ export default function NavigatePage() {
           {leg?.mock && <div className="rounded-xl bg-amber-500/15 px-3 py-2 text-xs text-amber-200">Mockmodus: geen echte rijroute/instructies beschikbaar.</div>}
         </div>
       </div>
-      <div className="space-y-3 border-t border-white/10 bg-navy-950 p-4 pb-24 lg:pb-4">
+      <div className="space-y-3 border-t border-white/10 bg-navy-950 p-4 pb-[max(16px,env(safe-area-inset-bottom))]">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <div className="text-xs uppercase tracking-wide text-white/40">Stop {next.sequence} van {route.stops.length}</div>
