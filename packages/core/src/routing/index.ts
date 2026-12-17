@@ -26,11 +26,60 @@ export interface RouteGeometry {
   steps?: NavStep[];
 }
 
+export type ManeuverKind =
+  | 'depart' | 'arrive' | 'straight'
+  | 'left' | 'right' | 'slight-left' | 'slight-right' | 'sharp-left' | 'sharp-right'
+  | 'uturn' | 'roundabout' | 'merge' | 'ramp-left' | 'ramp-right' | 'fork-left' | 'fork-right';
+
 export interface NavStep {
   instruction: string;
   distanceM: number;
   durationSec: number;
+  /** Plek van de manoeuvre [lat, lng]. */
   location: [number, number];
+  /** Soort afslag, voor de pijl in de instructiebalk. */
+  maneuver?: ManeuverKind;
+  /** Straat waar je in/op gaat. */
+  street?: string;
+  /** Afslagnummer op een rotonde. */
+  exit?: number;
+}
+
+/** OSRM type/modifier → ManeuverKind. */
+export function osrmManeuver(type: string, modifier?: string): ManeuverKind {
+  const side = modifier?.includes('left') ? 'left' : modifier?.includes('right') ? 'right' : undefined;
+  if (type === 'depart') return 'depart';
+  if (type === 'arrive') return 'arrive';
+  if (type === 'roundabout' || type === 'rotary' || type === 'roundabout turn' || type === 'exit roundabout' || type === 'exit rotary') return 'roundabout';
+  if (type === 'merge') return 'merge';
+  if (type === 'on ramp' || type === 'off ramp') return side === 'left' ? 'ramp-left' : 'ramp-right';
+  if (type === 'fork') return side === 'left' ? 'fork-left' : 'fork-right';
+  switch (modifier) {
+    case 'left': return 'left';
+    case 'right': return 'right';
+    case 'slight left': return 'slight-left';
+    case 'slight right': return 'slight-right';
+    case 'sharp left': return 'sharp-left';
+    case 'sharp right': return 'sharp-right';
+    case 'uturn': return 'uturn';
+    default: return 'straight';
+  }
+}
+
+/** Google Routes maneuver → ManeuverKind. */
+export function googleManeuver(m?: string): ManeuverKind {
+  const map: Record<string, ManeuverKind> = {
+    DEPART: 'depart', STRAIGHT: 'straight', TURN_LEFT: 'left', TURN_RIGHT: 'right', TURN_SLIGHT_LEFT: 'slight-left', TURN_SLIGHT_RIGHT: 'slight-right',
+    TURN_SHARP_LEFT: 'sharp-left', TURN_SHARP_RIGHT: 'sharp-right', UTURN_LEFT: 'uturn', UTURN_RIGHT: 'uturn', ROUNDABOUT_LEFT: 'roundabout',
+    ROUNDABOUT_RIGHT: 'roundabout', RAMP_LEFT: 'ramp-left', RAMP_RIGHT: 'ramp-right', FORK_LEFT: 'fork-left', FORK_RIGHT: 'fork-right', MERGE: 'merge',
+  };
+  return (m && map[m]) || 'straight';
+}
+
+/** GraphHopper sign → ManeuverKind. */
+export function graphhopperManeuver(sign: number): ManeuverKind {
+  const map: Record<number, ManeuverKind> = { [-3]: 'sharp-left', [-2]: 'left', [-1]: 'slight-left', 0: 'straight', 1: 'slight-right', 2: 'right', 3: 'sharp-right', 4: 'arrive', 6: 'roundabout', 7: 'fork-right', [-7]: 'fork-left', [-98]: 'uturn', [-8]: 'uturn', 8: 'uturn' };
+  return map[sign] ?? 'straight';
 }
 
 export interface RoutingProvider {
@@ -139,6 +188,9 @@ export class OsrmProvider implements RoutingProvider {
               distanceM: s.distance,
               durationSec: s.duration,
               location: [s.maneuver.location[1], s.maneuver.location[0]],
+              maneuver: osrmManeuver(s.maneuver?.type ?? '', s.maneuver?.modifier),
+              street: s.name || s.ref || undefined,
+              exit: s.maneuver?.exit,
             });
       }
     }
@@ -237,7 +289,7 @@ export class GoogleRoutesProvider implements RoutingProvider {
         headers: {
           'Content-Type': 'application/json',
           'X-Goog-Api-Key': this.apiKey,
-          'X-Goog-FieldMask': 'routes.duration,routes.distanceMeters,routes.polyline.encodedPolyline,routes.legs.steps.navigationInstruction,routes.legs.steps.distanceMeters,routes.legs.steps.staticDuration,routes.legs.steps.startLocation',
+          'X-Goog-FieldMask': 'routes.duration,routes.distanceMeters,routes.polyline.encodedPolyline,routes.legs.steps.navigationInstruction,routes.legs.steps.navigationInstruction.maneuver,routes.legs.steps.distanceMeters,routes.legs.steps.staticDuration,routes.legs.steps.startLocation',
         },
         body: JSON.stringify({
           origin: this.wp(origin).waypoint,
@@ -265,6 +317,7 @@ export class GoogleRoutesProvider implements RoutingProvider {
               distanceM: s.distanceMeters ?? 0,
               durationSec: Number(String(s.staticDuration ?? '0s').replace('s', '')),
               location: [s.startLocation?.latLng?.latitude ?? 0, s.startLocation?.latLng?.longitude ?? 0],
+              maneuver: googleManeuver(s.navigationInstruction?.maneuver),
             });
     }
     return out;
@@ -339,7 +392,7 @@ export class GraphHopperProvider implements RoutingProvider {
       if (opts.steps)
         for (const ins of p.instructions ?? []) {
           const c = coords[ins.interval?.[0] ?? 0] ?? [0, 0];
-          out.steps!.push({ instruction: ins.text, distanceM: ins.distance, durationSec: ins.time / 1000, location: c });
+          out.steps!.push({ instruction: ins.text, distanceM: ins.distance, durationSec: ins.time / 1000, location: c, maneuver: graphhopperManeuver(ins.sign), street: ins.street_name || undefined, exit: ins.exit_number });
         }
     }
     return out;
