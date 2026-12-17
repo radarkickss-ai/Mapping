@@ -42,5 +42,8 @@ run('echte diensten (PDOK + OSRM)', () => {
     const r = await osrm.route(pts, { steps: true });
     expect(r.coordinates.length).toBeGreaterThan(10);
     expect(r.steps!.some((s) => /linksaf|rechtsaf|rechtdoor/.test(s.instruction))).toBe(true);
+    expect(r.steps!.every((s) => !!s.maneuver)).toBe(true);
+    expect(r.steps![0].maneuver).toBe('depart');
+    expect(r.steps!.at(-1)!.maneuver).toBe('arrive');
   }, 30000);
 });

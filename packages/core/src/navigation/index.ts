@@ -68,3 +68,140 @@ export function remainingAlongLine(pos: LatLng, line: [number, number][]): numbe
   for (let i = bestIdx; i < line.length - 1; i++) rest += haversineM({ lat: line[i][0], lng: line[i][1] }, { lat: line[i + 1][0], lng: line[i + 1][1] });
   return rest;
 }
+
+// ---------------------------------------------------------------------------
+// Turn-by-turn: voortgang langs de route (zoals Google/Apple Maps)
+// ---------------------------------------------------------------------------
+
+export interface RouteIndex {
+  line: [number, number][];
+  /** Cumulatieve afstand (m) tot elk punt van de lijn. */
+  cum: number[];
+  total: number;
+}
+
+export function buildRouteIndex(line: [number, number][]): RouteIndex {
+  const cum = [0];
+  for (let i = 1; i < line.length; i++) cum.push(cum[i - 1] + haversineM({ lat: line[i - 1][0], lng: line[i - 1][1] }, { lat: line[i][0], lng: line[i][1] }));
+  return { line, cum, total: cum[cum.length - 1] ?? 0 };
+}
+
+/** Kompasrichting (0 = noord, 90 = oost) van a naar b. */
+export function bearingDeg(a: LatLng, b: LatLng): number {
+  const toRad = (d: number) => (d * Math.PI) / 180;
+  const y = Math.sin(toRad(b.lng - a.lng)) * Math.cos(toRad(b.lat));
+  const x = Math.cos(toRad(a.lat)) * Math.sin(toRad(b.lat)) - Math.sin(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.cos(toRad(b.lng - a.lng));
+  return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
+}
+
+export interface Projection {
+  /** Afgelegde afstand langs de route tot het geprojecteerde punt. */
+  alongM: number;
+  /** Afstand van de positie tot de route. */
+  offRouteM: number;
+  /** Punt op de route (voor "vastklikken" van de positie, zoals navigatie-apps doen). */
+  point: LatLng;
+  /** Rijrichting van de route op dat punt. */
+  bearing: number;
+  segment: number;
+}
+
+/**
+ * Projecteer een positie op de route. `fromSegment` beperkt het zoeken tot vanaf het vorige segment
+ * (met wat speling), zodat een route die over zichzelf terugloopt niet verspringt.
+ */
+export function projectOnRoute(pos: LatLng, idx: RouteIndex, fromSegment = 0): Projection {
+  const { line, cum } = idx;
+  if (line.length < 2) {
+    const p = line[0] ? { lat: line[0][0], lng: line[0][1] } : pos;
+    return { alongM: 0, offRouteM: haversineM(pos, p), point: p, bearing: 0, segment: 0 };
+  }
+  const k = Math.cos((pos.lat * Math.PI) / 180);
+  let best = { d: Infinity, seg: 0, t: 0 };
+  const start = Math.max(0, fromSegment - 3);
+  for (let i = start; i < line.length - 1; i++) {
+    const ax = line[i][1] * k, ay = line[i][0], bx = line[i + 1][1] * k, by = line[i + 1][0];
+    const px = pos.lng * k, py = pos.lat;
+    const dx = bx - ax, dy = by - ay;
+    const len2 = dx * dx + dy * dy;
+    const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2));
+    const q = { lat: ay + t * dy, lng: (ax + t * dx) / k };
+    const d = haversineM(pos, q);
+    if (d < best.d - 0.01) best = { d, seg: i, t };
+  }
+  const a = { lat: line[best.seg][0], lng: line[best.seg][1] }, b = { lat: line[best.seg + 1][0], lng: line[best.seg + 1][1] };
+  const point = { lat: a.lat + best.t * (b.lat - a.lat), lng: a.lng + best.t * (b.lng - a.lng) };
+  const segLen = cum[best.seg + 1] - cum[best.seg];
+  return { alongM: cum[best.seg] + best.t * segLen, offRouteM: best.d, point, bearing: bearingDeg(a, b), segment: best.seg };
+}
+
+/** Positie van elke manoeuvre langs de route (in volgorde, zonder terug te springen). */
+export function stepPositions(steps: { location: [number, number] }[], idx: RouteIndex): number[] {
+  let seg = 0;
+  return steps.map((s) => {
+    const p = projectOnRoute({ lat: s.location[0], lng: s.location[1] }, idx, seg);
+    seg = p.segment;
+    return p.alongM;
+  });
+}
+
+export interface NavProgress extends Projection {
+  /** Index van de eerstvolgende manoeuvre (-1 = geen meer). */
+  nextStep: number;
+  /** Afstand tot die manoeuvre. */
+  distToNextM: number;
+  remainingM: number;
+}
+
+export function navProgress(pos: LatLng, idx: RouteIndex, stepAlong: number[], fromSegment = 0): NavProgress {
+  const p = projectOnRoute(pos, idx, fromSegment);
+  // De vertrek-manoeuvre (index 0) overslaan; een manoeuvre waar je net langs bent telt niet meer.
+  let next = -1;
+  for (let i = 1; i < stepAlong.length; i++) {
+    if (stepAlong[i] > p.alongM + 3) {
+      next = i;
+      break;
+    }
+  }
+  return { ...p, nextStep: next, distToNextM: next >= 0 ? stepAlong[next] - p.alongM : 0, remainingM: Math.max(0, idx.total - p.alongM) };
+}
+
+/** Afstand netjes afgerond zoals navigatie-apps: 1,2 km · 800 m · 350 m · 50 m. */
+export function formatNavDistance(m: number): string {
+  if (m >= 1000) return `${(Math.round(m / 100) / 10).toString().replace('.', ',')} km`;
+  if (m >= 300) return `${Math.round(m / 50) * 50} m`;
+  if (m >= 100) return `${Math.round(m / 10) * 10} m`;
+  return `${Math.max(0, Math.round(m / 5) * 5)} m`;
+}
+
+/** Korte gesproken/visuele instructie zonder afstand, bijv. "Sla linksaf naar Rokin". */
+export function maneuverText(step: { maneuver?: string; street?: string; exit?: number; instruction: string }): string {
+  const to = step.street ? ` naar ${step.street}` : '';
+  switch (step.maneuver) {
+    case 'left': return `Sla linksaf${to}`;
+    case 'right': return `Sla rechtsaf${to}`;
+    case 'slight-left': return `Houd links aan${to}`;
+    case 'slight-right': return `Houd rechts aan${to}`;
+    case 'sharp-left': return `Sla scherp linksaf${to}`;
+    case 'sharp-right': return `Sla scherp rechtsaf${to}`;
+    case 'uturn': return 'Keer om';
+    case 'roundabout': return `Neem op de rotonde de ${step.exit ? `${step.exit}e ` : ''}afslag${to}`;
+    case 'fork-left': return `Houd links aan${to}`;
+    case 'fork-right': return `Houd rechts aan${to}`;
+    case 'ramp-left':
+    case 'ramp-right': return `Neem de afrit${to}`;
+    case 'merge': return `Voeg in${to}`;
+    case 'arrive': return 'Je bent op je bestemming';
+    case 'straight': return `Ga rechtdoor${to}`;
+    default: return step.instruction;
+  }
+}
+
+/** Welke gesproken aankondiging hoort bij deze afstand (zoals Google: ver, dichtbij, nu)? */
+export function announcementStage(distM: number, speedMs = 10): 'far' | 'near' | 'now' | null {
+  const far = Math.min(800, Math.max(400, speedMs * 25)); // ~25 s vooruit, 400–800 m
+  if (distM <= 30) return 'now';
+  if (distM <= 130) return 'near';
+  if (distM <= far && distM > 160) return 'far';
+  return null;
+}
