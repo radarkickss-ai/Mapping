@@ -38,7 +38,7 @@ Eén gedeelde backend en database, een iPhone-app (Expo / React Native) en een r
 | C | Optimizer: nearest neighbour + cheapest insertion + 2-opt (asymmetrisch, O(1)-delta) + Or-opt + Iterated Local Search; optioneel Google OR-Tools-service (VRP met tijdvensters) | ✅ |
 | C | Resultaten: km, rijtijd, totale bezorgtijd, eindtijd, stops, tijdwinst, vergelijking origineel vs. geoptimaliseerd, waarschuwingen | ✅ |
 | D | Interactieve kaart (Leaflet op web, Apple Maps op iOS), statuskleuren, genummerde stops, informatiekaart | ✅ |
-| D | Geïntegreerde navigatie: live GPS, rit + instructies (NL), ETA, resterende afstand, afwijkingsdetectie + herroutering, gesproken instructies, aankomstdetectie, automatisch naar volgende stop | ✅ |
+| D | Geïntegreerde navigatie zoals Google Maps/Apple Kaarten: 3D-kaart die met je rijrichting meedraait, groene instructiebalk met afslagpijl + afstand + straatnaam (+ "Dan"-vooraankondiging), gesproken aankondigingen op ~500 m / 130 m / nu, positie vastgeklikt op de weg, gereden stuk grijs, ETA, afwijkingsdetectie + herroutering, aankomstdetectie met grote AFGELEVERD-knop. Proberen zonder te rijden: web `/navigate?demo=4` (gesimuleerde rit, 4× snelheid). Kaartstijl web: OpenFreeMap (`NEXT_PUBLIC_NAV_STYLE_DAY`/`_NIGHT` om te wijzigen) | ✅ |
 | D | Externe navigatie: Google Maps / Apple Maps deep links, voorkeursapp instelbaar | ✅ |
 | E | Leveringen: 7 statussen, grote AFGELEVERD-knop, foto, handtekening, ontvanger, opmerking, tijdstip; offline gemaakte foto's worden automatisch geüpload zodra er verbinding is | ✅ |
 | E | Live herberekening met route-locking (afgerond blijft afgerond, huidige bestemming blijft eerst, vastgezette stops behouden hun volgorde) | ✅ |
