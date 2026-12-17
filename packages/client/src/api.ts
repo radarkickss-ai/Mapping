@@ -56,8 +56,8 @@ export type Api = ReturnType<typeof createApi>;
  * de iPhone-app de publieke URL van de deployment. Het Supabase-toegangstoken gaat mee als Bearer.
  */
 export function createApi(opts: { baseUrl: string; getAccessToken: () => Promise<string | null | undefined> }) {
-  const call = async <T>(path: string, body?: unknown): Promise<T> => {
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const call = async <T>(path: string, body?: unknown, extra?: Record<string, string>): Promise<T> => {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json', ...extra };
     const token = await opts.getAccessToken();
     if (token) headers.Authorization = `Bearer ${token}`;
     let res: Response;
@@ -83,8 +83,8 @@ export function createApi(opts: { baseUrl: string; getAccessToken: () => Promise
     geometry: (points: { lat: number; lng: number }[], steps = true) => call<GeometryReply>('/api/geometry', { points, steps }),
     assistant: (question: string, route?: Route) => call<AssistantReply>('/api/assistant', { question, route }),
     /** Foto's (base64, zonder data:-prefix) van een rittenlijst uitlezen. */
-    scan: (images: { mediaType: 'image/jpeg' | 'image/png' | 'image/webp'; data: string }[]) =>
-      call<{ addresses: ParsedAddress[]; unreadable: string[] }>('/api/scan', { images }),
+    scan: (images: { mediaType: 'image/jpeg' | 'image/png' | 'image/webp'; data: string }[], code?: string) =>
+      call<{ addresses: ParsedAddress[]; unreadable: string[] }>('/api/scan', { images }, code ? { 'X-Scan-Code': code } : undefined),
 
     /** Geocodeer in batches van max. 250 (API-limiet) met voortgang. */
     geocodeAll: async (addresses: ParsedAddress[], onProgress?: (done: number, total: number) => void, near?: LatLng) => {

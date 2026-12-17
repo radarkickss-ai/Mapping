@@ -109,7 +109,19 @@ export default function NewRoutePage() {
     setError(null);
     setScanning(true);
     try {
-      const r = await api.scan(photos.map(({ mediaType, data }) => ({ mediaType, data })));
+      const images = photos.map(({ mediaType, data }) => ({ mediaType, data }));
+      const KEY = 'sr-scan-code';
+      let r;
+      try {
+        r = await api.scan(images, localStorage.getItem(KEY) ?? undefined);
+      } catch (e) {
+        if ((e as { status?: number }).status !== 401) throw e;
+        // Eenmalig de scan-code vragen en op dit apparaat onthouden.
+        const code = window.prompt('Voer je scan-code in (eenmalig op dit apparaat):')?.trim();
+        if (!code) throw new Error('Scannen geannuleerd: scan-code nodig.');
+        r = await api.scan(images, code);
+        localStorage.setItem(KEY, code);
+      }
       if (!r.addresses.length) setError('Er zijn geen adressen gevonden op de foto. Maak een scherpere foto met de hele lijst in beeld.');
       add(r.addresses);
       setUnreadable(r.unreadable);

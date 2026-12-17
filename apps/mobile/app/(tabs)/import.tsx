@@ -1,3 +1,4 @@
+import * as SecureStore from 'expo-secure-store';
 import {
   dedupeAddresses, findDuplicates, formatAddress, modeLabel, parseAddressLine, parseCsvAddresses, rowsToAddresses, splitAddressText, validateAddress,
   type OptimizationMode, type ParsedAddress,
@@ -55,6 +56,26 @@ export default function ImportScreen() {
     }
   };
 
+  /** Scan met optionele scan-code: bij 401 eenmalig vragen en veilig op de iPhone bewaren. */
+  const scanWithCode = async (images: Parameters<typeof api.scan>[0]) => {
+    const KEY = 'sr-scan-code';
+    try {
+      return await api.scan(images, (await SecureStore.getItemAsync(KEY)) ?? undefined);
+    } catch (e) {
+      if ((e as { status?: number }).status !== 401) throw e;
+      const code = await new Promise<string | undefined>((resolve) =>
+        Alert.prompt('Scan-code', 'Voer je scan-code in (eenmalig op deze iPhone).', [
+          { text: 'Annuleren', style: 'cancel', onPress: () => resolve(undefined) },
+          { text: 'OK', onPress: (v?: string) => resolve(v?.trim() || undefined) },
+        ], 'secure-text'),
+      );
+      if (!code) throw new Error('Scannen geannuleerd: scan-code nodig.');
+      const r = await api.scan(images, code);
+      await SecureStore.setItemAsync(KEY, code);
+      return r;
+    }
+  };
+
   /** Foto's van de papieren rittenlijst → adressen (server leest ze uit), daarna controleren. */
   const scanList = () =>
     Alert.alert('Rittenlijst scannen', 'Maak een foto van je lijst of kies foto’s (max. 6 pagina’s).', [
@@ -81,7 +102,7 @@ export default function ImportScreen() {
         const out = await (await ctx.renderAsync()).saveAsync({ format: SaveFormat.JPEG, compress: 0.85, base64: true });
         if (out.base64) images.push({ mediaType: 'image/jpeg' as const, data: out.base64 });
       }
-      const r = await api.scan(images);
+      const r = await scanWithCode(images);
       if (!r.addresses.length) setError('Geen adressen gevonden. Maak een scherpere foto met de hele lijst in beeld.');
       add(r.addresses);
       setUnreadable(r.unreadable);
