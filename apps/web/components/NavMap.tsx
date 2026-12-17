@@ -1,17 +1,29 @@
 'use client';
-import { STATUS_COLORS, type Route } from '@swiftroute/core';
+import { relativeAngle, STATUS_COLORS, type Route } from '@swiftroute/core';
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { useEffect, useRef, useState } from 'react';
+
+export interface NavPosition {
+  lat: number;
+  lng: number;
+  bearing: number;
+  /** Afstand langs de rit (m), voor het grijze gereden deel. */
+  along?: number;
+  /** Snelheid (m/s): sneller rijden = verder uitzoomen, zoals Apple Kaarten. */
+  speed?: number | null;
+}
 
 export interface NavMapProps {
   route?: Route;
   /** Volledige rit naar de huidige bestemming [lat, lng]. */
   leg?: [number, number][];
-  /** Hoeveel van de rit al gereden is (index in leg + exact punt), voor het grijze deel. */
-  traveled?: { segment: number; point: { lat: number; lng: number } } | null;
-  /** Positie (bij voorkeur op de route vastgeklikt) en rijrichting. */
-  position?: { lat: number; lng: number; bearing: number } | null;
+  /** Totale lengte van de rit (m). */
+  legLength?: number;
+  /** Positie (bij voorkeur op de route vastgeklikt), rijrichting en afgelegde afstand. Wordt vloeiend geanimeerd. */
+  position?: NavPosition | null;
+  /** Stuk route rond de volgende afslag: witte pijl op de weg. */
+  turn?: [number, number][];
   /** Camera volgt de bestuurder (rijrichting boven, gekanteld). Uit = overzicht. */
   follow: boolean;
   /** Toon de hele rit in één beeld (knop "overzicht"). */
@@ -24,23 +36,78 @@ export interface NavMapProps {
 
 const STYLE_DAY = process.env.NEXT_PUBLIC_NAV_STYLE_DAY || 'https://tiles.openfreemap.org/styles/liberty';
 const STYLE_NIGHT = process.env.NEXT_PUBLIC_NAV_STYLE_NIGHT || 'https://tiles.openfreemap.org/styles/dark';
+const BLUE = '#2f7cf6', BLUE_DARK = '#0b3d91', GRAY = '#9aa4b2', GRAY_DARK = '#6b7280';
+const PITCH = 58;
 
 // Zie scripts/copy-maplibre-worker.mjs.
 if (typeof window !== 'undefined') maplibregl.setWorkerUrl('/maplibre-gl-worker.mjs');
 
 const toLngLat = (c: [number, number]): [number, number] => [c[1], c[0]];
+const empty = { type: 'FeatureCollection' as const, features: [] };
+
+/** Zoomniveau op snelheid: in de stad dichtbij, op de snelweg verder vooruit kijken. */
+const zoomFor = (speed?: number | null) => {
+  const kmh = Math.max(0, (speed ?? 0) * 3.6);
+  return 17.4 - Math.min(1.8, Math.max(0, kmh - 30) / 50);
+};
+
+const bearingOf = (a: [number, number], b: [number, number]) => {
+  const r = Math.PI / 180;
+  const y = Math.sin((b[0] - a[0]) * r) * Math.cos(b[1] * r);
+  const x = Math.cos(a[1] * r) * Math.sin(b[1] * r) - Math.sin(a[1] * r) * Math.cos(b[1] * r) * Math.cos((b[0] - a[0]) * r);
+  return Math.atan2(y, x) / r;
+};
+
+/** Pijlpunt voor de afslagpijl op de weg (als afbeelding in de kaart). */
+function arrowHead(): { width: number; height: number; data: Uint8Array } {
+  const s = 64;
+  const c = document.createElement('canvas');
+  c.width = c.height = s;
+  const g = c.getContext('2d')!;
+  g.beginPath();
+  g.moveTo(s / 2, 4);
+  g.lineTo(s - 6, s - 10);
+  g.lineTo(6, s - 10);
+  g.closePath();
+  g.fillStyle = '#ffffff';
+  g.strokeStyle = '#1f2937';
+  g.lineWidth = 5;
+  g.lineJoin = 'round';
+  g.stroke();
+  g.fill();
+  return { width: s, height: s, data: new Uint8Array(g.getImageData(0, 0, s, s).data.buffer) };
+}
 
 /**
- * Navigatiekaart zoals Google Maps / Apple Kaarten: vectorkaart die meedraait met de rijrichting,
- * gekanteld (3D-perspectief), met de bestuurder onderin beeld en een dikke routelijn.
+ * Navigatiekaart zoals Apple Kaarten / Google Maps: vectorkaart die meedraait met de rijrichting,
+ * gekanteld (3D), de bestuurder onderin beeld. Positie en camera worden elk beeldje (60 fps)
+ * tussen GPS-metingen in geïnterpoleerd, zodat niets schokt.
  */
-export default function NavMap({ route, leg, traveled, position, follow, overview, onUserMove, night, insets = { top: 140, bottom: 160 } }: NavMapProps) {
+export default function NavMap({ route, leg, legLength, position, turn, follow, overview, onUserMove, night, insets = { top: 140, bottom: 160 } }: NavMapProps) {
   const el = useRef<HTMLDivElement>(null);
   const map = useRef<maplibregl.Map | null>(null);
   const puck = useRef<maplibregl.Marker | null>(null);
   const stopMarkers = useRef<maplibregl.Marker[]>([]);
   const [loaded, setLoaded] = useState(false);
   const programmatic = useRef(false);
+
+  // Animatiestatus in refs: geen React-renders per beeldje.
+  const anim = useRef({
+    from: { lat: 0, lng: 0, bearing: 0 } as NavPosition,
+    to: { lat: 0, lng: 0, bearing: 0 } as NavPosition,
+    start: 0,
+    dur: 1000,
+    lastFix: 0,
+    shown: null as NavPosition | null,
+    zoom: 17.4,
+    resumeAt: 0,
+  });
+  const followRef = useRef(follow);
+  const insetsRef = useRef(insets);
+  const totalRef = useRef(legLength ?? 0);
+  const lastFrac = useRef(-1);
+  insetsRef.current = insets;
+  totalRef.current = legLength ?? 0;
 
   useEffect(() => {
     if (!el.current) return;
@@ -54,16 +121,35 @@ export default function NavMap({ route, leg, traveled, position, follow, overvie
     });
     map.current = m;
     m.on('load', () => {
-      // Rustige kaart tijdens het rijden (zoals Google Maps): geen winkels, horeca en andere POI's.
+      // Rustige kaart tijdens het rijden: geen winkels, horeca en andere POI's.
       for (const l of m.getStyle().layers ?? []) {
         if (/poi|aerodrome|airport/i.test(l.id) && l.type === 'symbol') m.setLayoutProperty(l.id, 'visibility', 'none');
       }
-      m.addSource('leg', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
-      m.addSource('done', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
-      // Routelijn met donkere rand, zoals Google Maps.
-      m.addLayer({ id: 'leg-casing', type: 'line', source: 'leg', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#0b3d91', 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 7, 18, 22] } });
-      m.addLayer({ id: 'leg-line', type: 'line', source: 'leg', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#2f7cf6', 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 5, 18, 16] } });
-      m.addLayer({ id: 'done-line', type: 'line', source: 'done', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#9aa4b2', 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 5, 18, 16] } });
+      // Eén lijn met kleurverloop: gereden deel grijs, rest blauw. Het omslagpunt schuift elk beeldje mee met de pijl.
+      m.addSource('leg', { type: 'geojson', data: empty, lineMetrics: true });
+      const width = (a: number, b: number) => ['interpolate', ['linear'], ['zoom'], 12, a, 18, b] as unknown as number;
+      m.addLayer({ id: 'leg-casing', type: 'line', source: 'leg', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-width': width(7, 22), 'line-gradient': ['step', ['line-progress'], GRAY_DARK, 0.000001, BLUE_DARK] } });
+      m.addLayer({ id: 'leg-line', type: 'line', source: 'leg', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-width': width(5, 16), 'line-gradient': ['step', ['line-progress'], GRAY, 0.000001, BLUE] } });
+      // Witte afslagpijl op de weg, zoals Apple Kaarten.
+      m.addImage('sr-arrowhead', arrowHead());
+      m.addSource('turn', { type: 'geojson', data: empty });
+      m.addSource('turn-head', { type: 'geojson', data: empty });
+      m.addLayer({ id: 'turn-casing', type: 'line', source: 'turn', layout: { 'line-cap': 'butt', 'line-join': 'round' }, paint: { 'line-color': '#1f2937', 'line-width': width(5, 15) } });
+      m.addLayer({ id: 'turn-line', type: 'line', source: 'turn', layout: { 'line-cap': 'butt', 'line-join': 'round' }, paint: { 'line-color': '#ffffff', 'line-width': width(3, 10) } });
+      m.addLayer({
+        id: 'turn-head',
+        type: 'symbol',
+        source: 'turn-head',
+        layout: {
+          'icon-image': 'sr-arrowhead',
+          'icon-size': ['interpolate', ['linear'], ['zoom'], 14, 0.35, 18, 0.85] as unknown as number,
+          'icon-rotate': ['get', 'bearing'] as unknown as number,
+          'icon-rotation-alignment': 'map',
+          'icon-pitch-alignment': 'map',
+          'icon-allow-overlap': true,
+          'icon-ignore-placement': true,
+        },
+      });
       setLoaded(true);
     });
     const userMove = () => {
@@ -75,24 +161,36 @@ export default function NavMap({ route, leg, traveled, position, follow, overvie
     return () => {
       m.remove();
       map.current = null;
+      puck.current = null;
       setLoaded(false);
     };
     // Stijl wisselt bij dag/nacht: kaart opnieuw opbouwen.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [night]);
 
-  // Routelijn: gereden deel grijs, rest blauw.
+  // Routelijn.
   useEffect(() => {
     const m = map.current;
     if (!m || !loaded) return;
-    const line = leg ?? [];
-    const cut = traveled ? traveled.segment + 1 : 0;
-    const p = traveled?.point;
-    const doneCoords = p ? [...line.slice(0, cut).map(toLngLat), [p.lng, p.lat]] : [];
-    const restCoords = p ? [[p.lng, p.lat], ...line.slice(cut).map(toLngLat)] : line.map(toLngLat);
-    (m.getSource('leg') as maplibregl.GeoJSONSource).setData({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: restCoords } });
-    (m.getSource('done') as maplibregl.GeoJSONSource).setData({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: doneCoords } });
-  }, [leg, traveled, loaded]);
+    const coords = (leg ?? []).map(toLngLat);
+    (m.getSource('leg') as maplibregl.GeoJSONSource).setData(coords.length > 1 ? { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: coords } } : empty);
+    lastFrac.current = -1;
+  }, [leg, loaded]);
+
+  // Afslagpijl op de weg.
+  useEffect(() => {
+    const m = map.current;
+    if (!m || !loaded) return;
+    const line = (turn ?? []).map(toLngLat);
+    if (line.length < 2) {
+      (m.getSource('turn') as maplibregl.GeoJSONSource).setData(empty);
+      (m.getSource('turn-head') as maplibregl.GeoJSONSource).setData(empty);
+      return;
+    }
+    const end = line[line.length - 1];
+    (m.getSource('turn') as maplibregl.GeoJSONSource).setData({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: line } });
+    (m.getSource('turn-head') as maplibregl.GeoJSONSource).setData({ type: 'Feature', properties: { bearing: bearingOf(line[line.length - 2], end) }, geometry: { type: 'Point', coordinates: end } });
+  }, [turn, loaded]);
 
   // Genummerde stops.
   useEffect(() => {
@@ -111,32 +209,86 @@ export default function NavMap({ route, leg, traveled, position, follow, overvie
     }
   }, [route, loaded]);
 
-  // Positie-pijl (navigatiepuck) en camera.
+  // Nieuwe GPS-meting: animeer van de getoonde positie naar de nieuwe, over de tijd tussen twee metingen.
   useEffect(() => {
+    if (!position) return;
+    const a = anim.current;
+    const now = performance.now();
+    const gap = a.lastFix ? now - a.lastFix : 1000;
+    a.lastFix = now;
+    a.from = a.shown ?? position;
+    // Nieuwe rit (along springt terug): grijs deel niet terug laten animeren.
+    if (position.along !== undefined && a.from.along !== undefined && position.along < a.from.along - 50) a.from = { ...a.from, along: position.along };
+    a.to = position;
+    a.start = now;
+    // Iets langer dan de tijd tussen metingen, zodat de pijl nooit stilvalt.
+    a.dur = Math.min(2000, Math.max(250, gap * 1.1));
+    if (!a.shown) a.shown = position;
+  }, [position]);
+
+  // Volgen weer aan: eerst rustig terugvliegen, daarna neemt de animatielus het over.
+  useEffect(() => {
+    followRef.current = follow;
     const m = map.current;
-    if (!m || !position) return;
-    if (!puck.current) {
-      const d = document.createElement('div');
-      d.className = 'sr-puck';
-      d.innerHTML = '<svg viewBox="0 0 48 48" width="48" height="48"><circle cx="24" cy="24" r="21" fill="#fff"/><circle cx="24" cy="24" r="21" fill="none" stroke="rgba(0,0,0,0.12)" stroke-width="1"/><path d="M24 9 L35 35 L24 29 L13 35 Z" fill="#2f7cf6" stroke="#2f7cf6" stroke-width="2" stroke-linejoin="round"/></svg>';
-      puck.current = new maplibregl.Marker({ element: d, rotationAlignment: 'map', pitchAlignment: 'map' }).setLngLat([position.lng, position.lat]).addTo(m);
-    }
-    puck.current.setLngLat([position.lng, position.lat]).setRotation(position.bearing);
-    if (follow) {
-      programmatic.current = true;
-      m.easeTo({
-        center: [position.lng, position.lat],
-        bearing: position.bearing,
-        pitch: 58,
-        zoom: 17.2,
-        // Bestuurder in het onderste deel van het scherm, zodat je ver vooruit kijkt.
-        padding: { top: insets.top + 120, bottom: insets.bottom, left: 0, right: 0 },
-        duration: 900,
-        easing: (t: number) => t,
-      });
-      m.once('moveend', () => (programmatic.current = false));
-    }
-  }, [position, follow, insets.top, insets.bottom]);
+    const s = anim.current.shown;
+    if (!m || !follow || !s) return;
+    programmatic.current = true;
+    m.easeTo({ center: [s.lng, s.lat], bearing: s.bearing, pitch: PITCH, zoom: anim.current.zoom, padding: { top: insets.top + 120, bottom: insets.bottom, left: 0, right: 0 }, duration: 600 });
+    anim.current.resumeAt = performance.now() + 650;
+    m.once('moveend', () => (programmatic.current = false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [follow]);
+
+  // Animatielus: elk beeldje pijl, camera en grijs/blauw-grens bijwerken.
+  useEffect(() => {
+    if (!loaded) return;
+    let raf = 0;
+    const frame = () => {
+      raf = requestAnimationFrame(frame);
+      const m = map.current;
+      const a = anim.current;
+      if (!m || !a.shown) return;
+      const now = performance.now();
+      const k = Math.min(1, (now - a.start) / a.dur);
+      const lerp = (x: number, y: number) => x + (y - x) * k;
+      const s: NavPosition = {
+        lat: lerp(a.from.lat, a.to.lat),
+        lng: lerp(a.from.lng, a.to.lng),
+        bearing: a.from.bearing + relativeAngle(a.to.bearing, a.from.bearing) * k,
+        along: a.to.along !== undefined ? lerp(a.from.along ?? a.to.along, a.to.along) : undefined,
+        speed: a.to.speed,
+      };
+      a.shown = s;
+      a.zoom += (zoomFor(s.speed) - a.zoom) * 0.02;
+
+      if (!puck.current) {
+        const d = document.createElement('div');
+        d.className = 'sr-puck';
+        d.innerHTML = '<svg viewBox="0 0 48 48" width="48" height="48"><circle cx="24" cy="24" r="21" fill="#fff"/><circle cx="24" cy="24" r="21" fill="none" stroke="rgba(0,0,0,0.12)" stroke-width="1"/><path d="M24 9 L35 35 L24 29 L13 35 Z" fill="#2f7cf6" stroke="#2f7cf6" stroke-width="2" stroke-linejoin="round"/></svg>';
+        puck.current = new maplibregl.Marker({ element: d, rotationAlignment: 'map', pitchAlignment: 'map' }).setLngLat([s.lng, s.lat]).addTo(m);
+      }
+      puck.current.setLngLat([s.lng, s.lat]).setRotation(s.bearing);
+
+      const total = totalRef.current;
+      if (total > 0 && s.along !== undefined) {
+        const frac = Math.min(0.999999, Math.max(0.000001, s.along / total));
+        if (Math.abs(frac - lastFrac.current) > 0.00005) {
+          lastFrac.current = frac;
+          m.setPaintProperty('leg-line', 'line-gradient', ['step', ['line-progress'], GRAY, frac, BLUE]);
+          m.setPaintProperty('leg-casing', 'line-gradient', ['step', ['line-progress'], GRAY_DARK, frac, BLUE_DARK]);
+        }
+      }
+
+      if (followRef.current && now > a.resumeAt) {
+        programmatic.current = true;
+        const ins = insetsRef.current;
+        m.jumpTo({ center: [s.lng, s.lat], bearing: s.bearing, pitch: PITCH, zoom: a.zoom, padding: { top: ins.top + 120, bottom: ins.bottom, left: 0, right: 0 } });
+        programmatic.current = false;
+      }
+    };
+    raf = requestAnimationFrame(frame);
+    return () => cancelAnimationFrame(raf);
+  }, [loaded]);
 
   // Overzicht van de hele rit.
   useEffect(() => {
@@ -144,7 +296,8 @@ export default function NavMap({ route, leg, traveled, position, follow, overvie
     if (!m || !overview || !leg?.length) return;
     const b = new maplibregl.LngLatBounds();
     leg.forEach((c) => b.extend(toLngLat(c)));
-    if (position) b.extend([position.lng, position.lat]);
+    const s = anim.current.shown;
+    if (s) b.extend([s.lng, s.lat]);
     programmatic.current = true;
     m.fitBounds(b, { padding: { top: insets.top + 30, bottom: insets.bottom + 30, left: 40, right: 40 }, pitch: 0, bearing: 0, duration: 700 });
     m.once('moveend', () => (programmatic.current = false));

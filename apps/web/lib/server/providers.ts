@@ -1,6 +1,6 @@
 import 'server-only';
 import {
-  createGeocoder, createRoutingProvider, MatrixCache, MemoryGeocodeCache, providerConfigFromEnv,
+  createGeocoder, createNavRoutingProvider, createRoutingProvider, MatrixCache, MemoryGeocodeCache, providerConfigFromEnv,
   type CacheEntry, type GeocodeCacheStore, type Geocoder, type RoutingProvider,
 } from '@swiftroute/core';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
@@ -9,7 +9,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
  * Server-side singletons. API-sleutels worden hier uit process.env gelezen en verlaten de server nooit.
  */
 const g = globalThis as unknown as {
-  __sr?: { geocoder: Geocoder; routing: RoutingProvider; geoCache: GeocodeCacheStore; matrixCache: MatrixCache; admin?: SupabaseClient | null; configError?: string };
+  __sr?: { geocoder: Geocoder; routing: RoutingProvider; navRouting: RoutingProvider; geoCache: GeocodeCacheStore; matrixCache: MatrixCache; admin?: SupabaseClient | null; configError?: string };
 };
 
 function adminClient(): SupabaseClient | null {
@@ -55,7 +55,7 @@ export function services() {
       routing = createRoutingProvider({ routing: 'mock' });
     }
     const admin = adminClient();
-    g.__sr = { geocoder, routing, geoCache: new TieredGeocodeCache(new MemoryGeocodeCache(), admin), matrixCache: new MatrixCache(), admin, configError };
+    g.__sr = { geocoder, routing, navRouting: createNavRoutingProvider(cfg, routing), geoCache: new TieredGeocodeCache(new MemoryGeocodeCache(), admin), matrixCache: new MatrixCache(), admin, configError };
   }
   return g.__sr;
 }

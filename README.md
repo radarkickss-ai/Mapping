@@ -124,6 +124,8 @@ Zonder enige configuratie start alles in **lokale mockmodus**: geen login, gegev
 | `OSRM_URL`, `OSRM_MAX_TABLE_SIZE` | bij osrm | Eigen OSRM-server aanbevolen; demo-server is niet voor productie. |
 | `GOOGLE_MAPS_API_KEY` | bij google | Routes API + Geocoding API inschakelen; key beperken tot je server-IP. |
 | `GRAPHHOPPER_API_KEY`, `GRAPHHOPPER_URL` | bij graphhopper | Cloud of self-hosted. |
+| `TOMTOM_API_KEY` | nee | **Live verkeer tijdens navigatie**: de rit naar de volgende stop houdt rekening met files, en elke 2 min wordt gecontroleerd of er een snellere route is. Gratis key (2.500 verzoeken/dag) via developer.tomtom.com. Zonder key: OSRM zonder verkeer. |
+| `SCAN_ACCESS_CODE` | nee | Code die de app eenmalig vraagt voordat foto-scans (betaald) mogen, als inloggen uit staat. |
 | `NOMINATIM_URL`, `NOMINATIM_USER_AGENT` | bij nominatim | Eigen User-Agent met contactgegevens is verplicht. |
 | `OPTIMIZER_SERVICE_URL`, `OPTIMIZER_SERVICE_TOKEN` | optioneel | OR-Tools-service; bij uitval valt de API automatisch terug op de ingebouwde solver. |
 | `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` | voor foto-scan | Nodig voor **rittenlijst scannen** (Claude vision) en optioneel voor natuurlijker geformuleerde assistent-antwoorden (standaard `claude-opus-5-5`). Zonder key: scan-knop geeft een duidelijke melding, assistent werkt regelgebaseerd. |

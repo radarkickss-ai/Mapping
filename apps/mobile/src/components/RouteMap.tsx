@@ -1,5 +1,5 @@
-import { STATUS_COLORS, type Route, type Stop } from '@swiftroute/core';
-import { useEffect, useMemo, useRef } from 'react';
+import { relativeAngle, STATUS_COLORS, type Route, type Stop } from '@swiftroute/core';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
 import MapView, { Marker, Polyline, type Region } from 'react-native-maps';
 import { colors } from '../theme';
@@ -8,7 +8,26 @@ import { colors } from '../theme';
  * Interactieve kaart (Apple Maps op iOS via react-native-maps).
  * Groen = afgeleverd, oranje = huidige bestemming, blauw = te bezorgen, rood = probleem.
  */
-export function RouteMap({ route, me, leg, onSelect, selectedId, follow, height = 360, fill, bottomInset = 0, topInset = 0, navCamera, traveled }: {
+type NavCam = { lat: number; lng: number; heading: number; speed?: number | null };
+
+/** Navigatiepijl: rendert los van de kaart zodat alleen dit onderdeel elk beeldje bijwerkt. */
+function NavPuck({ subscribe }: { subscribe: (fn: (p: NavCam) => void) => () => void }) {
+  const [p, setP] = useState<NavCam | null>(null);
+  useEffect(() => subscribe(setP), [subscribe]);
+  if (!p) return null;
+  return (
+    <Marker coordinate={{ latitude: p.lat, longitude: p.lng }} anchor={{ x: 0.5, y: 0.5 }} flat rotation={p.heading} zIndex={2000} tracksViewChanges={false}>
+      <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', shadowColor: '#000', shadowOpacity: 0.4, shadowRadius: 4 }}>
+        <Text style={{ color: '#2f7cf6', fontSize: 22, fontWeight: '900', marginTop: -2 }}>▲</Text>
+      </View>
+    </Marker>
+  );
+}
+
+/** Hoogte van de camera op snelheid: in de stad dichtbij, op de snelweg verder vooruit (zoals Apple Kaarten). */
+const altitudeFor = (speed?: number | null) => 330 + Math.min(700, Math.max(0, (speed ?? 0) * 3.6 - 30) * 9);
+
+export function RouteMap({ route, me, leg, onSelect, selectedId, follow, height = 360, fill, bottomInset = 0, topInset = 0, navCamera, traveled, turn }: {
   route?: Route;
   me?: { lat: number; lng: number } | null;
   leg?: [number, number][];
@@ -22,9 +41,11 @@ export function RouteMap({ route, me, leg, onSelect, selectedId, follow, height 
   bottomInset?: number;
   topInset?: number;
   /** Navigatiecamera: volgt deze positie met de rijrichting boven, gekanteld (3D). */
-  navCamera?: { lat: number; lng: number; heading: number } | null;
+  navCamera?: NavCam | null;
   /** Gereden deel van de rit (wordt grijs getekend). */
   traveled?: [number, number][];
+  /** Stuk route rond de volgende afslag (witte pijl op de weg). */
+  turn?: [number, number][];
 }) {
   const ref = useRef<MapView>(null);
   const stops = useMemo(() => (route ? [...route.stops].filter((s) => s.lat !== undefined).sort((a, b) => a.sequence - b.sequence) : []), [route]);
@@ -39,14 +60,51 @@ export function RouteMap({ route, me, leg, onSelect, selectedId, follow, height 
     if (follow && me && !navCamera) ref.current?.animateCamera({ center: { latitude: me.lat, longitude: me.lng }, zoom: 16 }, { duration: 500 });
   }, [follow, me, navCamera]);
 
-  // Navigatiecamera zoals Apple Kaarten: rijrichting boven, gekanteld, dichtbij.
+  // Navigatiecamera zoals Apple Kaarten: rijrichting boven, gekanteld. Tussen GPS-metingen (±1 per seconde)
+  // wordt positie en richting elk beeldje geïnterpoleerd, zodat camera en pijl vloeiend meebewegen.
+  const anim = useRef({ from: null as NavCam | null, to: null as NavCam | null, start: 0, dur: 1000, lastFix: 0, shown: null as NavCam | null, alt: 350, lastFrame: 0 });
+  const listeners = useRef(new Set<(p: NavCam) => void>());
+  const subscribe = useRef((fn: (p: NavCam) => void) => {
+    listeners.current.add(fn);
+    if (anim.current.shown) fn(anim.current.shown);
+    return () => void listeners.current.delete(fn);
+  }).current;
+  const isNav = !!navCamera;
   useEffect(() => {
     if (!navCamera) return;
-    ref.current?.animateCamera(
-      { center: { latitude: navCamera.lat, longitude: navCamera.lng }, heading: navCamera.heading, pitch: 60, zoom: 17.6, altitude: 350 },
-      { duration: 900 },
-    );
+    const a = anim.current;
+    const now = Date.now();
+    const gap = a.lastFix ? now - a.lastFix : 1000;
+    a.lastFix = now;
+    a.from = a.shown ?? navCamera;
+    a.to = navCamera;
+    a.start = now;
+    a.dur = Math.min(2000, Math.max(250, gap * 1.1));
   }, [navCamera]);
+  useEffect(() => {
+    if (!isNav) return;
+    let raf = 0;
+    const frame = () => {
+      raf = requestAnimationFrame(frame);
+      const a = anim.current;
+      const now = Date.now();
+      if (!a.from || !a.to || now - a.lastFrame < 30) return; // ±30 fps is genoeg en spaart de accu
+      a.lastFrame = now;
+      const k = Math.min(1, (now - a.start) / a.dur);
+      const s: NavCam = {
+        lat: a.from.lat + (a.to.lat - a.from.lat) * k,
+        lng: a.from.lng + (a.to.lng - a.from.lng) * k,
+        heading: (a.from.heading + relativeAngle(a.to.heading, a.from.heading) * k + 360) % 360,
+        speed: a.to.speed,
+      };
+      a.shown = s;
+      a.alt += (altitudeFor(s.speed) - a.alt) * 0.03;
+      ref.current?.setCamera({ center: { latitude: s.lat, longitude: s.lng }, heading: s.heading, pitch: 60, altitude: a.alt, zoom: 17.6 });
+      listeners.current.forEach((fn) => fn(s));
+    };
+    raf = requestAnimationFrame(frame);
+    return () => cancelAnimationFrame(raf);
+  }, [isNav]);
 
   const initial: Region = { latitude: stops[0]?.lat ?? 52.37, longitude: stops[0]?.lng ?? 4.9, latitudeDelta: 0.08, longitudeDelta: 0.08 };
   return (
@@ -79,13 +137,13 @@ export function RouteMap({ route, me, leg, onSelect, selectedId, follow, height 
             </Marker>
           );
         })}
-        {navCamera && (
-          <Marker coordinate={{ latitude: navCamera.lat, longitude: navCamera.lng }} anchor={{ x: 0.5, y: 0.5 }} flat rotation={navCamera.heading} zIndex={2000} tracksViewChanges={false}>
-            <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', shadowColor: '#000', shadowOpacity: 0.4, shadowRadius: 4 }}>
-              <Text style={{ color: '#2f7cf6', fontSize: 22, fontWeight: '900', marginTop: -2 }}>▲</Text>
-            </View>
-          </Marker>
+        {turn && turn.length > 1 && (
+          <>
+            <Polyline coordinates={turn.map(([la, ln]) => ({ latitude: la, longitude: ln }))} strokeColor="#1f2937" strokeWidth={9} zIndex={3} />
+            <Polyline coordinates={turn.map(([la, ln]) => ({ latitude: la, longitude: ln }))} strokeColor="#ffffff" strokeWidth={5} zIndex={4} />
+          </>
         )}
+        {isNav && <NavPuck subscribe={subscribe} />}
         {route?.start && <Marker coordinate={{ latitude: route.start.lat, longitude: route.start.lng }} title={`Start: ${route.start.label}`} pinColor={colors.neon} />}
       </MapView>
     </View>

@@ -1,6 +1,6 @@
 import {
   announcementStage, buildRouteIndex, formatClock, formatDuration, formatNavDistance, haversineM, maneuverText, navigationUrl, navProgress, nextStop,
-  routeProgress, stepPositions, type NavStep, type RouteIndex,
+  preferenceForMode, routeProgress, significantSteps, sliceRoute, stepPositions, type NavStep, type RouteIndex,
 } from '@swiftroute/core';
 import * as Haptics from 'expo-haptics';
 import { useKeepAwake } from 'expo-keep-awake';
@@ -10,7 +10,7 @@ import * as Speech from 'expo-speech';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Linking, Pressable, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ManeuverIcon } from '../src/components/ManeuverIcon';
+import { LaneGuide, ManeuverIcon } from '../src/components/ManeuverIcon';
 import { RouteMap } from '../src/components/RouteMap';
 import { Note } from '../src/components/ui';
 import { notifyNow } from '../src/lib/notifications';
@@ -18,9 +18,15 @@ import { api, isOnline, useRoute, useStore } from '../src/lib/store';
 import { colors } from '../src/theme';
 
 type Fix = { lat: number; lng: number; accuracy?: number; heading?: number | null; speed?: number | null };
-type Leg = { coords: [number, number][]; distanceM: number; durationSec: number; steps: NavStep[]; forStopId: string; mock: boolean; idx: RouteIndex; stepAlong: number[] };
+type Leg = {
+  coords: [number, number][]; distanceM: number; durationSec: number; steps: NavStep[]; forStopId: string; mock: boolean; idx: RouteIndex; stepAlong: number[];
+  trafficAware: boolean; trafficDelaySec: number; fetchedAt: number;
+};
 
 const GREEN = '#0b7a43';
+const CARD = 'rgba(28,28,30,0.96)';
+/** Met live verkeer elke 2 min kijken of er een snellere route is. */
+const TRAFFIC_RECHECK_MS = 2 * 60 * 1000;
 const say = (t: string) => {
   Speech.stop();
   Speech.speak(t, { language: 'nl-NL' });
@@ -62,14 +68,25 @@ export default function Navigate() {
     if (route && next && next.status !== 'en_route') void setStatus(route.id, next.id, 'en_route');
   }, [route, next, setStatus]);
 
+  const prefer = preferenceForMode(route?.mode);
+  const loadLeg = useCallback(
+    async (from: Fix, stopId: string, lat: number, lng: number): Promise<Leg> => {
+      const g = await api.geometry([from, { lat, lng }], true, prefer);
+      const idx = buildRouteIndex(g.coordinates);
+      const steps = significantSteps(g.steps ?? []);
+      return {
+        coords: g.coordinates, distanceM: g.distanceM, durationSec: g.durationSec, steps, forStopId: stopId, mock: g.mock, idx, stepAlong: stepPositions(steps, idx),
+        trafficAware: !!g.trafficAware, trafficDelaySec: g.trafficDelaySec ?? 0, fetchedAt: Date.now(),
+      };
+    },
+    [prefer],
+  );
+
   const fetchLeg = useCallback(async (from: Fix, stopId: string, lat: number, lng: number) => {
     if (fetching.current || !isOnline()) return;
     fetching.current = true;
     try {
-      const g = await api.geometry([from, { lat, lng }], true);
-      const idx = buildRouteIndex(g.coordinates);
-      const steps = g.steps ?? [];
-      setLeg({ coords: g.coordinates, distanceM: g.distanceM, durationSec: g.durationSec, steps, forStopId: stopId, mock: g.mock, idx, stepAlong: stepPositions(steps, idx) });
+      setLeg(await loadLeg(from, stopId, lat, lng));
       segHint.current = 0;
       spoken.current.clear();
       offSince.current = null;
@@ -79,7 +96,7 @@ export default function Navigate() {
     } finally {
       fetching.current = false;
     }
-  }, []);
+  }, [loadLeg]);
 
   useEffect(() => {
     if (fix && next?.lat !== undefined && leg?.forStopId !== next.id) void fetchLeg(fix, next.id, next.lat, next.lng!);
@@ -99,12 +116,21 @@ export default function Navigate() {
     else if ((fix.speed ?? 0) > 1.5 && fix.heading != null && fix.heading >= 0) heading = fix.heading;
     lastBearing.current = heading;
     const p = onRoad ? progress!.point : fix;
-    return { lat: p.lat, lng: p.lng, heading };
+    return { lat: p.lat, lng: p.lng, heading, speed: fix.speed };
   }, [fix, progress]);
 
   const step = progress && leg && progress.nextStep >= 0 ? leg.steps[progress.nextStep] : undefined;
   const after = progress && leg && progress.nextStep >= 0 ? leg.steps[progress.nextStep + 1] : undefined;
   const afterGap = progress && leg && after ? leg.stepAlong[progress.nextStep + 1] - leg.stepAlong[progress.nextStep] : Infinity;
+  // Witte afslagpijl op de weg zodra de afslag in zicht komt.
+  const nextIdx = progress?.nextStep ?? -1;
+  const near = !!progress && progress.distToNextM < 400;
+  const turn = useMemo(() => {
+    if (!leg || nextIdx < 1 || !near) return undefined;
+    const s = leg.steps[nextIdx];
+    if (!s || s.maneuver === 'arrive' || s.maneuver === 'straight') return undefined;
+    return sliceRoute(leg.idx, leg.stepAlong[nextIdx] - 35, leg.stepAlong[nextIdx] + 30);
+  }, [leg, nextIdx, near]);
   const arrived = !!(fix && next?.lat !== undefined && (haversineM(fix, { lat: next.lat, lng: next.lng! }) < 50 || (progress && progress.remainingM < 35)));
 
   useEffect(() => {
@@ -140,6 +166,38 @@ export default function Navigate() {
     }
   }, [progress, fix, next, leg?.mock, voice, fetchLeg]);
 
+  // Live verkeer: elke 2 min kijken of er een snellere route is (zoals Apple Kaarten).
+  const [notice, setNotice] = useState<string | null>(null);
+  const latest = useRef({ fix, leg, progress, next, voice });
+  latest.current = { fix, leg, progress, next, voice };
+  useEffect(() => {
+    if (!leg?.trafficAware) return;
+    const id = setInterval(async () => {
+      const { fix: f, leg: l, progress: p, next: n, voice: v } = latest.current;
+      if (!f || !l || !p || !n || n.lat === undefined || fetching.current || !isOnline() || Date.now() - l.fetchedAt < TRAFFIC_RECHECK_MS) return;
+      try {
+        const cand = await loadLeg(f, n.id, n.lat, n.lng!);
+        const left = l.distanceM > 0 ? l.durationSec * (p.remainingM / l.distanceM) : l.durationSec;
+        const saved = left - cand.durationSec;
+        if (saved > 90) {
+          setLeg(cand);
+          segHint.current = 0;
+          spoken.current.clear();
+          setNotice(`Snellere route: ${Math.round(saved / 60)} min sneller`);
+          if (v) say(`Snellere route gevonden, ${Math.round(saved / 60)} minuten sneller`);
+        } else setLeg((cur) => (cur === l ? { ...l, trafficDelaySec: cand.trafficDelaySec, fetchedAt: Date.now() } : cur));
+      } catch {
+        /* volgende keer opnieuw */
+      }
+    }, 15000);
+    return () => clearInterval(id);
+  }, [leg?.trafficAware, loadLeg]);
+  useEffect(() => {
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(null), 6000);
+    return () => clearTimeout(t);
+  }, [notice]);
+
   if (!route?.metrics || !next) {
     const p = route ? routeProgress(route) : undefined;
     return (
@@ -173,29 +231,38 @@ export default function Navigate() {
   return (
     <View style={{ flex: 1, backgroundColor: '#000' }}>
       <Stack.Screen options={{ headerShown: false }} />
-      <RouteMap route={route} leg={leg?.coords} traveled={traveled} navCamera={camera} fill topInset={insets.top + 120} bottomInset={arrived ? 260 : 190} />
+      <RouteMap route={route} leg={leg?.coords} traveled={traveled} turn={turn} navCamera={camera} fill topInset={insets.top + 120} bottomInset={arrived ? 260 : 190} />
 
-      {/* Instructiebalk */}
+      {/* Instructiekaart zoals Apple Kaarten */}
       <View style={{ position: 'absolute', top: insets.top + 6, left: 8, right: 8, gap: 6 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: GREEN, borderRadius: 18, paddingHorizontal: 14, paddingVertical: 12, shadowColor: '#000', shadowOpacity: 0.4, shadowRadius: 10 }}>
-          <ManeuverIcon kind={arrived ? 'arrive' : step?.maneuver} size={50} />
-          <View style={{ flex: 1 }}>
-            {arrived ? (
-              <Text style={{ color: '#fff', fontSize: 26, fontWeight: '900' }}>Aangekomen</Text>
-            ) : step && progress ? (
-              <>
-                <Text style={{ color: '#fff', fontSize: 32, fontWeight: '900' }}>{formatNavDistance(progress.distToNextM)}</Text>
-                <Text style={{ color: '#fff', fontSize: 18, fontWeight: '700' }} numberOfLines={1}>{step.maneuver === 'arrive' ? (next.street ?? 'Bestemming') : step.street ?? maneuverText(step)}</Text>
-              </>
-            ) : (
-              <Text style={{ color: '#fff', fontSize: 20, fontWeight: '800' }}>{leg ? 'Volg de route' : legError ? 'Geen route' : 'Route berekenen…'}</Text>
-            )}
+        <View style={{ backgroundColor: CARD, borderRadius: 22, overflow: 'hidden', shadowColor: '#000', shadowOpacity: 0.45, shadowRadius: 12 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 12 }}>
+            <ManeuverIcon kind={arrived ? 'arrive' : step?.maneuver} junction={arrived ? undefined : step?.junction} size={62} />
+            <View style={{ flex: 1 }}>
+              {arrived ? (
+                <Text style={{ color: '#fff', fontSize: 28, fontWeight: '700' }}>Aangekomen</Text>
+              ) : step && progress ? (
+                <>
+                  <Text style={{ color: '#fff', fontSize: 34, fontWeight: '700' }}>{formatNavDistance(progress.distToNextM)}</Text>
+                  <Text style={{ color: '#fff', fontSize: 21, fontWeight: '600' }} numberOfLines={1}>{step.maneuver === 'arrive' ? (next.street ?? 'Bestemming') : step.street ?? maneuverText(step)}</Text>
+                </>
+              ) : (
+                <Text style={{ color: '#fff', fontSize: 20, fontWeight: '600' }}>{leg ? 'Volg de route' : legError ? 'Geen route' : 'Route berekenen…'}</Text>
+              )}
+            </View>
           </View>
+          {!arrived && step?.lanes && step.lanes.length > 1 && progress && progress.distToNextM < 600 && <LaneGuide lanes={step.lanes} />}
+          {after && afterGap < 350 && !arrived && after.maneuver !== 'straight' && (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, paddingVertical: 6, backgroundColor: 'rgba(0,0,0,0.4)', borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.1)' }}>
+              <Text style={{ color: 'rgba(255,255,255,0.85)', fontWeight: '600', fontSize: 15 }}>Dan</Text>
+              <ManeuverIcon kind={after.maneuver} junction={after.junction} size={24} />
+              <Text style={{ color: 'rgba(255,255,255,0.85)', fontWeight: '600', fontSize: 15, flex: 1 }} numberOfLines={1}>{after.street ?? ''}</Text>
+            </View>
+          )}
         </View>
-        {after && afterGap < 350 && !arrived && after.maneuver !== 'straight' && (
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', backgroundColor: '#075a31', borderRadius: 12, paddingHorizontal: 12, paddingVertical: 6 }}>
-            <Text style={{ color: '#fff', fontWeight: '700' }}>Dan</Text>
-            <ManeuverIcon kind={after.maneuver} size={22} />
+        {notice && (
+          <View style={{ alignSelf: 'flex-start', backgroundColor: GREEN, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 6 }}>
+            <Text style={{ color: '#fff', fontWeight: '700' }}>⚡ {notice}</Text>
           </View>
         )}
         {(gpsError || legError) && <Note tone="error" text={gpsError ?? `${legError} Gebruik externe navigatie.`} />}
@@ -221,6 +288,11 @@ export default function Navigate() {
           <View style={{ flex: 1, alignItems: 'center' }}>
             <Text style={{ color: GREEN, fontSize: 26, fontWeight: '900' }}>{remainingSec !== undefined ? formatDuration(remainingSec) : '—'}</Text>
             <Text style={{ color: 'rgba(0,0,0,0.55)' }}>{remainingM !== undefined ? formatNavDistance(remainingM) : ''}{eta ? ` · ${formatClock(eta)}` : ''}</Text>
+            {leg?.trafficAware && (
+              <Text style={{ fontSize: 12, fontWeight: '600', color: leg.trafficDelaySec > 60 ? '#d97706' : GREEN }}>
+                {leg.trafficDelaySec > 60 ? `Live verkeer · +${Math.round(leg.trafficDelaySec / 60)} min file` : 'Live verkeer · geen files'}
+              </Text>
+            )}
           </View>
           <Pressable onPress={external} hitSlop={10} style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(0,0,0,0.06)', alignItems: 'center', justifyContent: 'center' }}>
             <Text style={{ fontSize: 18 }}>↗︎</Text>
