@@ -12,6 +12,7 @@ export interface ServerConfig {
   mockGeocoder: boolean;
   mockRouting: boolean;
   trafficAware: boolean;
+  navTraffic?: boolean;
   orTools: boolean;
   assistantLlm: boolean;
   photoScan?: boolean;
@@ -47,6 +48,8 @@ export interface GeometryReply {
   durationSec: number;
   steps?: NavStep[];
   mock: boolean;
+  trafficAware?: boolean;
+  trafficDelaySec?: number;
 }
 
 export type Api = ReturnType<typeof createApi>;
@@ -80,7 +83,8 @@ export function createApi(opts: { baseUrl: string; getAccessToken: () => Promise
     place: (id: string) => call<{ result: GeocodeResult }>(`/api/place?id=${encodeURIComponent(id)}`),
     optimize: (route: Route, options: { reoptimize?: boolean; origin?: { lat: number; lng: number }; departure?: string; geometry?: boolean } = {}) =>
       call<OptimizeReply>('/api/optimize', { route, options }),
-    geometry: (points: { lat: number; lng: number }[], steps = true) => call<GeometryReply>('/api/geometry', { points, steps }),
+    geometry: (points: { lat: number; lng: number }[], steps = true, prefer?: 'fastest' | 'shortest' | 'balanced') =>
+      call<GeometryReply>('/api/geometry', { points, steps, prefer }),
     assistant: (question: string, route?: Route) => call<AssistantReply>('/api/assistant', { question, route }),
     /** Foto's (base64, zonder data:-prefix) van een rittenlijst uitlezen. */
     scan: (images: { mediaType: 'image/jpeg' | 'image/png' | 'image/webp'; data: string }[], code?: string) =>

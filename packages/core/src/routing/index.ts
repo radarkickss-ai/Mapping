@@ -24,6 +24,39 @@ export interface RouteGeometry {
   durationSec: number;
   /** Instructies per stap, voor geïntegreerde navigatie. */
   steps?: NavStep[];
+  /** Is live verkeer meegenomen in de reistijd? */
+  trafficAware?: boolean;
+  /** Vertraging door files op deze route (s), indien bekend. */
+  trafficDelaySec?: number;
+}
+
+/** Voorkeur voor de rit naar de volgende stop: snelste, kortste of slim (iets langzamer mag als het veel korter is). */
+export type RoutePreference = 'fastest' | 'shortest' | 'balanced';
+
+/** Kies uit alternatieve routes. "balanced" rekent elke km als 1,2 min extra (brandstof/slijtage). */
+export function pickRoute<T extends { distanceM: number; durationSec: number }>(routes: T[], prefer: RoutePreference = 'fastest'): T {
+  const cost = (r: T) => (prefer === 'shortest' ? r.distanceM : prefer === 'balanced' ? r.durationSec + r.distanceM * 0.072 : r.durationSec);
+  return routes.reduce((best, r) => (cost(r) < cost(best) ? r : best), routes[0]);
+}
+
+/** Routemodus van de app → voorkeur voor de rit. */
+export function preferenceForMode(mode?: string): RoutePreference {
+  return mode === 'shortest' ? 'shortest' : mode === 'smart' ? 'balanced' : 'fastest';
+}
+
+/** Hoek (−180..180, + = rechts) van een kompasrichting t.o.v. de rijrichting. */
+export function relativeAngle(bearing: number, heading: number): number {
+  return ((((bearing - heading) % 360) + 540) % 360) - 180;
+}
+
+/** OSRM-kruispunt → uitgaande hoek + overige wegen, voor een afslagpijl zoals in Apple Kaarten. */
+export function osrmJunction(i: { bearings?: number[]; in?: number; out?: number } | undefined): NavStep['junction'] {
+  if (!i?.bearings || i.in === undefined || i.out === undefined) return undefined;
+  const heading = (i.bearings[i.in] + 180) % 360;
+  return {
+    out: Math.round(relativeAngle(i.bearings[i.out], heading)),
+    others: i.bearings.filter((_, k) => k !== i.in && k !== i.out).map((b) => Math.round(relativeAngle(b, heading))),
+  };
 }
 
 export type ManeuverKind =
@@ -43,6 +76,10 @@ export interface NavStep {
   street?: string;
   /** Afslagnummer op een rotonde. */
   exit?: number;
+  /** Kruispunt: hoek van de weg die je neemt en van de andere wegen (graden, 0 = rechtdoor, + = rechts). */
+  junction?: { out: number; others: number[] };
+  /** Rijstroken bij de afslag (links → rechts); valid = deze strook kun je nemen. */
+  lanes?: { dirs: string[]; valid: boolean }[];
 }
 
 /** OSRM type/modifier → ManeuverKind. */
@@ -87,7 +124,7 @@ export interface RoutingProvider {
   readonly isMock: boolean;
   readonly trafficAware: boolean;
   matrix(points: LatLng[], opts?: { departureTime?: Date; vehicle?: VehicleProfile }): Promise<TravelMatrix>;
-  route(points: LatLng[], opts?: { departureTime?: Date; vehicle?: VehicleProfile; steps?: boolean }): Promise<RouteGeometry>;
+  route(points: LatLng[], opts?: { departureTime?: Date; vehicle?: VehicleProfile; steps?: boolean; prefer?: RoutePreference }): Promise<RouteGeometry>;
 }
 
 export class RoutingError extends Error {}
@@ -165,17 +202,21 @@ export class OsrmProvider implements RoutingProvider {
     );
   }
 
-  async route(points: LatLng[], opts: { steps?: boolean } = {}): Promise<RouteGeometry> {
+  async route(points: LatLng[], opts: { steps?: boolean; prefer?: RoutePreference } = {}): Promise<RouteGeometry> {
     // OSRM accepteert veel waypoints; splits grote routes in delen van 90 punten met overlap.
     const parts = points.length > 90 ? splitWithOverlap(points, 90) : [points];
     const out: RouteGeometry = { coordinates: [], distanceM: 0, durationSec: 0, steps: opts.steps ? [] : undefined };
+    // Alternatieven alleen voor een rit van A naar B (navigatie); daaruit kiezen we op voorkeur.
+    const alt = points.length === 2 && opts.prefer && opts.prefer !== 'fastest' ? '&alternatives=3' : '';
     for (const part of parts) {
-      const url = `${this.baseUrl}/route/v1/${this.profile}/${this.coords(part)}?overview=full&geometries=polyline6&steps=${opts.steps ? 'true' : 'false'}`;
+      const url = `${this.baseUrl}/route/v1/${this.profile}/${this.coords(part)}?overview=full&geometries=polyline6&steps=${opts.steps ? 'true' : 'false'}${alt}`;
       const res = await this.fetchFn(url);
       if (!res.ok) throw new RoutingError(`OSRM route gaf status ${res.status}`);
       const body = await res.json();
       if (body.code !== 'Ok') throw new RoutingError(`OSRM: ${body.message ?? body.code}`);
-      const r = body.routes[0];
+      const r = alt
+        ? pickRoute((body.routes as { distance: number; duration: number }[]).map((x) => ({ ...x, distanceM: x.distance, durationSec: x.duration })), opts.prefer)
+        : body.routes[0];
       const coords = decodePolyline(r.geometry, 6);
       out.coordinates.push(...(out.coordinates.length ? coords.slice(1) : coords));
       out.distanceM += r.distance;
@@ -191,6 +232,8 @@ export class OsrmProvider implements RoutingProvider {
               maneuver: osrmManeuver(s.maneuver?.type ?? '', s.maneuver?.modifier),
               street: s.name || s.ref || undefined,
               exit: s.maneuver?.exit,
+              junction: osrmJunction(s.intersections?.[0]),
+              lanes: s.intersections?.[0]?.lanes?.map((l: { indications: string[]; valid: boolean }) => ({ dirs: l.indications, valid: l.valid })),
             });
       }
     }
@@ -464,5 +507,100 @@ export function subMatrix(m: TravelMatrix, indices: number[]): TravelMatrix {
     durations: indices.map((i) => indices.map((j) => m.durations[i][j])),
     distances: indices.map((i) => indices.map((j) => m.distances[i][j])),
     unreachable: [],
+  };
+}
+
+/** TomTom-manoeuvre → ManeuverKind. */
+export function tomtomManeuver(m?: string): ManeuverKind {
+  if (!m) return 'straight';
+  if (m.startsWith('ARRIVE') || m === 'WAYPOINT_REACHED') return 'arrive';
+  if (m === 'DEPART') return 'depart';
+  if (m.startsWith('ROUNDABOUT')) return 'roundabout';
+  if (m.includes('UTURN')) return 'uturn';
+  const map: Record<string, ManeuverKind> = {
+    TURN_LEFT: 'left', TURN_RIGHT: 'right', BEAR_LEFT: 'slight-left', BEAR_RIGHT: 'slight-right', SHARP_LEFT: 'sharp-left', SHARP_RIGHT: 'sharp-right',
+    KEEP_LEFT: 'fork-left', KEEP_RIGHT: 'fork-right', MOTORWAY_EXIT_LEFT: 'ramp-left', MOTORWAY_EXIT_RIGHT: 'ramp-right', TAKE_EXIT: 'ramp-right',
+    ENTER_MOTORWAY: 'merge', ENTER_FREEWAY: 'merge', ENTER_HIGHWAY: 'merge', ENTRANCE_RAMP: 'ramp-right', WAYPOINT_LEFT: 'arrive', WAYPOINT_RIGHT: 'arrive',
+  };
+  return map[m] ?? 'straight';
+}
+
+/**
+ * TomTom Routing API met LIVE verkeer (files, wegwerkzaamheden). Wordt alleen gebruikt voor de rit naar de
+ * volgende stop tijdens navigatie; de matrix voor het optimaliseren komt van de basisprovider.
+ * Gratis tegoed: 2.500 verzoeken per dag (developer.tomtom.com).
+ */
+export class TomTomTrafficProvider implements RoutingProvider {
+  readonly name = 'tomtom';
+  readonly isMock = false;
+  readonly trafficAware = true;
+  constructor(private apiKey: string, private base: RoutingProvider, private fetchFn: FetchLike = fetch as unknown as FetchLike) {}
+
+  matrix(points: LatLng[], opts?: { departureTime?: Date; vehicle?: VehicleProfile }) {
+    return this.base.matrix(points, opts);
+  }
+
+  async route(points: LatLng[], opts: { steps?: boolean; prefer?: RoutePreference; vehicle?: VehicleProfile } = {}): Promise<RouteGeometry> {
+    if (points.length > 150) return this.base.route(points, opts);
+    const locs = points.map((p) => `${p.lat.toFixed(6)},${p.lng.toFixed(6)}`).join(':');
+    const params = new URLSearchParams({
+      key: this.apiKey,
+      traffic: 'true',
+      travelMode: opts.vehicle?.type === 'truck' ? 'truck' : opts.vehicle?.type === 'van' ? 'van' : 'car',
+      routeType: opts.prefer === 'shortest' ? 'shortest' : 'fastest',
+      departAt: 'now',
+      language: 'nl-NL',
+    });
+    if (opts.steps) params.set('instructionsType', 'text');
+    if (points.length === 2 && opts.prefer !== 'shortest') params.set('maxAlternatives', '2');
+    if (opts.vehicle?.avoidTolls) params.append('avoid', 'tollRoads');
+    if (opts.vehicle?.avoidHighways) params.append('avoid', 'motorways');
+    const res = await this.fetchFn(`https://api.tomtom.com/routing/1/calculateRoute/${locs}/json?${params}`);
+    if (!res.ok) throw new RoutingError(`TomTom gaf status ${res.status}`);
+    const body = await res.json();
+    const routes = (body.routes ?? []) as TomTomRoute[];
+    if (!routes.length) throw new RoutingError('TomTom: geen route gevonden');
+    const r = pickRoute(routes.map((x) => ({ x, distanceM: x.summary.lengthInMeters, durationSec: x.summary.travelTimeInSeconds })), opts.prefer).x;
+    const coordinates: [number, number][] = [];
+    for (const leg of r.legs ?? []) for (const p of leg.points ?? []) coordinates.push([p.latitude, p.longitude]);
+    const out: RouteGeometry = {
+      coordinates,
+      distanceM: r.summary.lengthInMeters,
+      durationSec: r.summary.travelTimeInSeconds,
+      trafficAware: true,
+      trafficDelaySec: r.summary.trafficDelayInSeconds ?? 0,
+    };
+    if (opts.steps) {
+      const ins = r.guidance?.instructions ?? [];
+      out.steps = ins.map((i, k) => ({
+        instruction: i.message ?? '',
+        distanceM: Math.max(0, (ins[k + 1]?.routeOffsetInMeters ?? r.summary.lengthInMeters) - i.routeOffsetInMeters),
+        durationSec: Math.max(0, (ins[k + 1]?.travelTimeInSeconds ?? r.summary.travelTimeInSeconds) - i.travelTimeInSeconds),
+        location: [i.point.latitude, i.point.longitude],
+        maneuver: tomtomManeuver(i.maneuver),
+        street: i.street || i.roadNumbers?.[0] || undefined,
+        exit: i.roundaboutExitNumber,
+        junction: i.turnAngleInDecimalDegrees !== undefined ? { out: Math.round(i.turnAngleInDecimalDegrees), others: [] } : undefined,
+      }));
+    }
+    return out;
+  }
+}
+
+interface TomTomRoute {
+  summary: { lengthInMeters: number; travelTimeInSeconds: number; trafficDelayInSeconds?: number };
+  legs?: { points?: { latitude: number; longitude: number }[] }[];
+  guidance?: {
+    instructions?: {
+      routeOffsetInMeters: number;
+      travelTimeInSeconds: number;
+      point: { latitude: number; longitude: number };
+      maneuver?: string;
+      message?: string;
+      street?: string;
+      roadNumbers?: string[];
+      roundaboutExitNumber?: number;
+      turnAngleInDecimalDegrees?: number;
+    }[];
   };
 }

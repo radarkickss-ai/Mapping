@@ -10,10 +10,16 @@ export async function POST(req: Request) {
   if (limited) return limited;
   const parsed = geometryRequest.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return Response.json({ error: 'Ongeldige invoer.' }, { status: 400 });
-  const { routing } = services();
+  const { routing, navRouting } = services();
+  const opts = { steps: parsed.data.steps, prefer: parsed.data.prefer };
   try {
-    const geo = await routing.route(parsed.data.points, { steps: parsed.data.steps });
-    return Response.json({ ...geo, provider: routing.name, mock: routing.isMock });
+    // Rit naar één stop: met live verkeer (TomTom) als dat is ingesteld; valt terug op de gewone provider.
+    const geo = await navRouting.route(parsed.data.points, opts).catch((e) => {
+      if (navRouting === routing) throw e;
+      console.error(`Verkeersroute mislukt, terugval op ${routing.name}: ${(e as Error).message}`);
+      return routing.route(parsed.data.points, opts);
+    });
+    return Response.json({ ...geo, provider: geo.trafficAware ? navRouting.name : routing.name, mock: routing.isMock, trafficAware: !!geo.trafficAware || routing.trafficAware });
   } catch (e) {
     return Response.json({ error: `Route ophalen mislukt: ${(e as Error).message}` }, { status: 502 });
   }

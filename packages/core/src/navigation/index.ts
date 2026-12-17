@@ -205,3 +205,47 @@ export function announcementStage(distM: number, speedMs = 10): 'far' | 'near' |
   if (distM <= far && distM > 160) return 'far';
   return null;
 }
+
+/** Punt op de route op `along` meter vanaf het begin. */
+export function pointAlong(idx: RouteIndex, along: number): [number, number] {
+  const { line, cum } = idx;
+  if (along <= 0) return line[0];
+  if (along >= idx.total) return line[line.length - 1];
+  let lo = 0, hi = cum.length - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (cum[mid] <= along) lo = mid;
+    else hi = mid;
+  }
+  const t = cum[hi] > cum[lo] ? (along - cum[lo]) / (cum[hi] - cum[lo]) : 0;
+  const a = line[lo], b = line[hi];
+  return [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
+}
+
+/** Stuk route tussen twee afstanden (voor de witte afslagpijl op de kaart, zoals Apple Kaarten). */
+export function sliceRoute(idx: RouteIndex, from: number, to: number): [number, number][] {
+  const a = Math.max(0, from), b = Math.min(idx.total, to);
+  if (b <= a) return [];
+  const out: [number, number][] = [pointAlong(idx, a)];
+  for (let i = 0; i < idx.cum.length; i++) if (idx.cum[i] > a && idx.cum[i] < b) out.push(idx.line[i]);
+  out.push(pointAlong(idx, b));
+  return out;
+}
+
+/**
+ * Alleen echte manoeuvres tonen, zoals Apple Kaarten: "rechtdoor" waar de weg alleen van naam verandert
+ * wordt samengevoegd met de stap ervoor (afstand/tijd tellen op). Vertrek en aankomst blijven altijd.
+ */
+export function significantSteps<T extends { maneuver?: string; distanceM: number; durationSec: number }>(steps: T[]): T[] {
+  const out: T[] = [];
+  steps.forEach((s, i) => {
+    const keep = i === 0 || i === steps.length - 1 || s.maneuver !== 'straight' || !out.length;
+    if (keep) out.push({ ...s });
+    else {
+      const prev = out[out.length - 1];
+      prev.distanceM += s.distanceM;
+      prev.durationSec += s.durationSec;
+    }
+  });
+  return out;
+}

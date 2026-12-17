@@ -70,6 +70,6 @@ export const optimizeRequest = z.object({
     .default({}),
 });
 
-export const geometryRequest = z.object({ points: z.array(latLng).min(2).max(250), steps: z.boolean().optional() });
+export const geometryRequest = z.object({ points: z.array(latLng).min(2).max(250), steps: z.boolean().optional(), prefer: z.enum(['fastest', 'shortest', 'balanced']).optional() });
 
 export const assistantRequest = z.object({ question: z.string().min(1).max(500), route: routeSchema.optional() });

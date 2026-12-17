@@ -1,5 +1,5 @@
 import { GoogleGeocoder, MockGeocoder, NominatimGeocoder, PdokGeocoder, type FetchLike, type Geocoder } from './geocoding';
-import { GoogleRoutesProvider, GraphHopperProvider, MockRoutingProvider, OsrmProvider, type RoutingProvider } from './routing';
+import { GoogleRoutesProvider, GraphHopperProvider, MockRoutingProvider, OsrmProvider, TomTomTrafficProvider, type RoutingProvider } from './routing';
 
 /**
  * Server-side configuratie van externe diensten. API-sleutels komen UITSLUITEND uit
@@ -15,6 +15,8 @@ export interface ProviderConfig {
   osrmMaxTableSize?: number;
   nominatimUrl?: string;
   nominatimUserAgent?: string;
+  /** Optioneel: live verkeer voor de navigatierit (TomTom). */
+  tomtomApiKey?: string;
 }
 
 export function providerConfigFromEnv(env: Record<string, string | undefined>): ProviderConfig {
@@ -28,6 +30,7 @@ export function providerConfigFromEnv(env: Record<string, string | undefined>): 
     osrmMaxTableSize: env.OSRM_MAX_TABLE_SIZE ? Number(env.OSRM_MAX_TABLE_SIZE) : undefined,
     nominatimUrl: env.NOMINATIM_URL,
     nominatimUserAgent: env.NOMINATIM_USER_AGENT,
+    tomtomApiKey: env.TOMTOM_API_KEY,
   };
 }
 
@@ -58,4 +61,10 @@ export function createRoutingProvider(cfg: ProviderConfig, fetchFn?: FetchLike):
     default:
       return new MockRoutingProvider();
   }
+}
+
+/** Provider voor de navigatierit: met TOMTOM_API_KEY live verkeer, anders de gewone routeprovider. */
+export function createNavRoutingProvider(cfg: ProviderConfig, base: RoutingProvider, fetchFn?: FetchLike): RoutingProvider {
+  if (cfg.tomtomApiKey && !base.isMock && !base.trafficAware) return new TomTomTrafficProvider(cfg.tomtomApiKey, base, fetchFn);
+  return base;
 }
