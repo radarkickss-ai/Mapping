@@ -5,12 +5,15 @@ import { AddressAutocomplete } from '@/components/AddressAutocomplete';
 import { ErrorNote, PageHeader } from '@/components/ui';
 import { api, type ServerConfig } from '@/lib/api';
 import { useStore } from '@/lib/store';
+import { setMapTheme, setScanOrder, useMapTheme, useScanOrder, type MapTheme, type ScanOrder } from '@/lib/theme';
 
 const VEHICLES: [VehicleType, string][] = [['van', 'Bestelbus'], ['car', 'Auto'], ['truck', 'Vrachtwagen'], ['bike', 'Fiets'], ['ebike', 'E-bike'], ['scooter', 'Scooter']];
 
 export default function SettingsPage() {
   const settings = useStore((s) => s.settings);
   const update = useStore((s) => s.updateSettings);
+  const { theme } = useMapTheme();
+  const scanOrder = useScanOrder();
   const [cfg, setCfg] = useState<ServerConfig | null>(null);
   const [startText, setStartText] = useState(settings.defaultStart?.label ?? '');
   const [msg, setMsg] = useState<string | null>(null);
@@ -45,11 +48,29 @@ export default function SettingsPage() {
               ))}
             </div>
           </div>
+          <div>
+            <label className="label">Kaartweergave</label>
+            <div className="grid grid-cols-3 gap-1 rounded-xl bg-white/5 p-1 text-sm">
+              {([['dark', 'Donker'], ['light', 'Licht'], ['auto', 'Automatisch']] as [MapTheme, string][]).map(([k, l]) => (
+                <button key={k} onClick={() => setMapTheme(k)} className={`rounded-lg py-2 ${theme === k ? 'bg-neon-500 font-semibold text-ink-900' : 'text-white/60'}`}>{l}</button>
+              ))}
+            </div>
+            <p className="mt-1 text-xs text-white/40">Donker is prettig 's avonds. Automatisch: licht overdag, donker vanaf 18:00.</p>
+          </div>
           <label className="flex items-center justify-between"><span>Gesproken instructies</span><input type="checkbox" className="h-5 w-5 accent-[#1ff28a]" checked={settings.voiceGuidance} onChange={(e) => update({ voiceGuidance: e.target.checked })} /></label>
           <label className="flex items-center justify-between"><span>Automatisch naar volgende stop</span><input type="checkbox" className="h-5 w-5 accent-[#1ff28a]" checked={settings.autoAdvance} onChange={(e) => update({ autoAdvance: e.target.checked })} /></label>
         </section>
         <section className="card relative z-20 space-y-4 p-5">
           <h2 className="font-bold">Routeplanning</h2>
+          <div>
+            <label className="label">Gescande rittenlijst</label>
+            <div className="grid grid-cols-2 gap-1 rounded-xl bg-white/5 p-1 text-sm">
+              {([['list', 'Scanvolgorde'], ['optimize', 'Optimaliseren']] as [ScanOrder, string][]).map(([k, l]) => (
+                <button key={k} onClick={() => setScanOrder(k)} className={`rounded-lg py-2 ${scanOrder === k ? 'bg-neon-500 font-semibold text-ink-900' : 'text-white/60'}`}>{l}</button>
+              ))}
+            </div>
+            <p className="mt-1 text-xs text-white/40">Scanvolgorde: je rijdt de stops zoals ze op je papieren lijst staan. Op het hoofdscherm kun je per rit wisselen.</p>
+          </div>
           <div>
             <label className="label">Standaard optimalisatie</label>
             <select className="input" value={settings.defaultOptimizationMode} onChange={(e) => update({ defaultOptimizationMode: e.target.value as OptimizationMode })}>

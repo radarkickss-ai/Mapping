@@ -14,10 +14,13 @@ export interface PlanMapProps {
   padding?: { top: number; bottom: number; left?: number };
   /** Centreer op dit punt (bijv. een gekozen stop). */
   focus?: { lat: number; lng: number; key: string } | null;
+  /** Donkere kaart (nachtstand). */
+  night?: boolean;
 }
 
 /** Rustige, lichte kaart (zoals Apple Kaarten). Aan te passen met NEXT_PUBLIC_PLAN_STYLE. */
 const STYLE = process.env.NEXT_PUBLIC_PLAN_STYLE || 'https://tiles.openfreemap.org/styles/positron';
+const STYLE_NIGHT = process.env.NEXT_PUBLIC_PLAN_STYLE_NIGHT || 'https://tiles.openfreemap.org/styles/dark';
 if (typeof window !== 'undefined') maplibregl.setWorkerUrl('/maplibre-gl-worker.mjs');
 
 const empty = { type: 'FeatureCollection' as const, features: [] };
@@ -31,7 +34,7 @@ function stopColor(s: Stop) {
 }
 
 /** Hoofdscherm-kaart: licht en rustig, genummerde stops en de geplande route als één blauwe lijn. */
-export default function PlanMap({ route, me, selectedStopId, onSelectStop, padding = { top: 90, bottom: 200 }, focus }: PlanMapProps) {
+export default function PlanMap({ route, me, selectedStopId, onSelectStop, padding = { top: 90, bottom: 200 }, focus, night }: PlanMapProps) {
   const el = useRef<HTMLDivElement>(null);
   const map = useRef<maplibregl.Map | null>(null);
   const markers = useRef<maplibregl.Marker[]>([]);
@@ -42,7 +45,7 @@ export default function PlanMap({ route, me, selectedStopId, onSelectStop, paddi
 
   useEffect(() => {
     if (!el.current) return;
-    const m = new maplibregl.Map({ container: el.current, style: STYLE, center: [4.9, 52.37], zoom: 11, attributionControl: { compact: true } });
+    const m = new maplibregl.Map({ container: el.current, style: night ? STYLE_NIGHT : STYLE, center: [4.9, 52.37], zoom: 11, attributionControl: { compact: true } });
     map.current = m;
     m.on('load', () => {
       // Rustig: geen winkels, horeca en andere POI's.
@@ -50,15 +53,21 @@ export default function PlanMap({ route, me, selectedStopId, onSelectStop, paddi
       m.addSource('route', { type: 'geojson', data: empty });
       m.addLayer({ id: 'route-casing', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#1e40af', 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 4, 16, 10] } });
       m.addLayer({ id: 'route-line', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#3b82f6', 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 2.5, 16, 7] } });
-      void addTrafficLayer(m, 'route-casing');
+      void addTrafficLayer(m, 'route-casing', night);
       setLoaded(true);
     });
     return () => {
+      markers.current.forEach((mk) => mk.remove());
+      markers.current = [];
+      meMarker.current = null;
+      fitted.current = null;
       m.remove();
       map.current = null;
       setLoaded(false);
     };
-  }, []);
+    // Dag/nacht wisselt de kaartstijl: kaart opnieuw opbouwen.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [night]);
 
   // Route en stops.
   useEffect(() => {

@@ -13,6 +13,7 @@ import type { NavMapProps } from '@/components/NavMap';
 import { Empty } from '@/components/ui';
 import { api } from '@/lib/api';
 import { useRoute, useStore } from '@/lib/store';
+import { useMapTheme } from '@/lib/theme';
 
 const NavMap = dynamic<NavMapProps>(() => import('@/components/NavMap'), { ssr: false, loading: () => <div className="absolute inset-0 bg-ink-900" /> });
 
@@ -34,10 +35,6 @@ function speak(text: string) {
   window.speechSynthesis.speak(u);
 }
 
-const isNight = () => {
-  const h = new Date().getHours();
-  return h < 7 || h >= 18;
-};
 
 /**
  * Turn-by-turn navigatie zoals Google Maps / Apple Kaarten:
@@ -57,7 +54,7 @@ export default function NavigatePage() {
   const [overview, setOverview] = useState(false);
   const [voice, setVoice] = useState(settings.voiceGuidance);
   const [showList, setShowList] = useState(false);
-  const [night] = useState(isNight);
+  const { dark: night } = useMapTheme();
   // ?demo of ?demo=4 (4× sneller) rijdt de route virtueel af.
   const [demoSpeed] = useState(() => {
     if (typeof window === 'undefined') return 0;
@@ -311,7 +308,7 @@ export default function NavigatePage() {
   };
 
   return (
-    <div className="fixed inset-0 overflow-hidden bg-ink-900">
+    <div className={`fixed inset-0 overflow-hidden bg-ink-900 ${night ? 'dark' : ''}`}>
       <NavMap
         route={route}
         leg={leg?.coords}
@@ -360,10 +357,10 @@ export default function NavigatePage() {
 
       {/* Knoppen rechts */}
       <div className="absolute right-3 z-10 flex flex-col gap-2" style={{ bottom: arrived ? 300 : 200 }}>
-        <button onClick={() => setVoice((v) => !v)} className="rounded-full bg-white p-3 text-ink-900 shadow-xl" aria-label="Spraak aan/uit">
+        <button onClick={() => setVoice((v) => !v)} className="rounded-full bg-white p-3 text-ink-900 shadow-xl dark:bg-[#2c2c2e] dark:text-white" aria-label="Spraak aan/uit">
           {voice ? <Volume2 size={20} /> : <VolumeX size={20} />}
         </button>
-        <button onClick={() => setOverview((o) => !o)} className={`rounded-full p-3 shadow-xl ${overview ? 'bg-[#2f7cf6] text-white' : 'bg-white text-ink-900'}`} aria-label="Overzicht">
+        <button onClick={() => setOverview((o) => !o)} className={`rounded-full p-3 shadow-xl ${overview ? 'bg-[#2f7cf6] text-white' : 'bg-white text-ink-900 dark:bg-[#2c2c2e] dark:text-white'}`} aria-label="Overzicht">
           <List size={20} />
         </button>
       </div>
@@ -373,7 +370,7 @@ export default function NavigatePage() {
             setFollow(true);
             setOverview(false);
           }}
-          className="absolute left-3 z-10 flex items-center gap-2 rounded-full bg-white px-4 py-2.5 font-semibold text-[#2f7cf6] shadow-xl"
+          className="absolute left-3 z-10 flex items-center gap-2 rounded-full bg-white px-4 py-2.5 font-semibold text-[#2f7cf6] shadow-xl dark:bg-[#2c2c2e] dark:text-[#64a8ff]"
           style={{ bottom: arrived ? 300 : 200 }}
         >
           <LocateFixed size={18} /> Hercentreren
@@ -387,23 +384,23 @@ export default function NavigatePage() {
       )}
 
       {/* Onderbalk: aankomsttijd zoals Google/Apple, plus afleveren */}
-      <div className="absolute inset-x-0 bottom-0 z-10 rounded-t-3xl bg-white px-4 pb-[max(14px,env(safe-area-inset-bottom))] pt-3 text-ink-900 shadow-[0_-8px_30px_rgba(0,0,0,0.35)]">
+      <div className="absolute inset-x-0 bottom-0 z-10 rounded-t-3xl bg-white dark:bg-[#1c1c1e] dark:text-white px-4 pb-[max(14px,env(safe-area-inset-bottom))] pt-3 text-ink-900 shadow-[0_-8px_30px_rgba(0,0,0,0.35)]">
         <div className="flex items-center gap-3">
-          <Link href="/" className="rounded-full bg-black/5 p-2.5" aria-label="Navigatie stoppen"><X size={22} /></Link>
+          <Link href="/" className="rounded-full bg-black/5 dark:bg-white/10 p-2.5" aria-label="Navigatie stoppen"><X size={22} /></Link>
           <div className="min-w-0 flex-1 text-center">
-            <div className="text-2xl font-extrabold text-[#0b7a43]">{remainingSec !== undefined ? formatDuration(remainingSec) : '—'}</div>
-            <div className="text-sm text-black/55">
+            <div className="text-2xl font-extrabold text-[#0b7a43] dark:text-[#30d158]">{remainingSec !== undefined ? formatDuration(remainingSec) : '—'}</div>
+            <div className="text-sm text-black/55 dark:text-white/55">
               {remainingM !== undefined ? formatNavDistance(remainingM) : ''}{eta ? ` · ${formatClock(eta)}` : ''}
             </div>
             {leg?.trafficAware && (
-              <div className={`text-xs font-medium ${leg.trafficDelaySec > 60 ? 'text-amber-600' : 'text-[#0b7a43]'}`}>
+              <div className={`text-xs font-medium ${leg.trafficDelaySec > 60 ? 'text-amber-600 dark:text-amber-400' : 'text-[#0b7a43] dark:text-[#30d158]'}`}>
                 {leg.trafficDelaySec > 60 ? `Live verkeer · +${Math.round(leg.trafficDelaySec / 60)} min file` : 'Live verkeer · geen files'}
               </div>
             )}
           </div>
-          <button onClick={() => setShowList((v) => !v)} className="rounded-full bg-black/5 p-2.5" aria-label="Stop-details"><ExternalLink size={20} /></button>
+          <button onClick={() => setShowList((v) => !v)} className="rounded-full bg-black/5 dark:bg-white/10 p-2.5" aria-label="Stop-details"><ExternalLink size={20} /></button>
         </div>
-        <div className="mt-2 truncate text-center text-sm font-medium text-black/70">
+        <div className="mt-2 truncate text-center text-sm font-medium text-black/70 dark:text-white/75">
           Stop {next.sequence} van {route.stops.length} · {next.formattedAddress ?? next.rawAddress}
         </div>
         {next.notes && <div className="mt-1 truncate text-center text-sm text-amber-700">📝 {next.notes}</div>}
@@ -411,18 +408,18 @@ export default function NavigatePage() {
           <div className="mt-3 space-y-2">
             <button className="btn w-full bg-[#0b7a43] py-4 text-xl text-white" onClick={() => complete('delivered')}><Check size={24} /> AFGELEVERD</button>
             <div className="grid grid-cols-2 gap-2">
-              <button className="btn bg-black/5 py-2.5 text-sm" onClick={() => complete('not_home')}>Niet thuis</button>
-              <button className="btn bg-black/5 py-2.5 text-sm" onClick={() => complete('retry')}>Overslaan</button>
+              <button className="btn bg-black/5 dark:bg-white/10 py-2.5 text-sm" onClick={() => complete('not_home')}>Niet thuis</button>
+              <button className="btn bg-black/5 dark:bg-white/10 py-2.5 text-sm" onClick={() => complete('retry')}>Overslaan</button>
             </div>
           </div>
         ) : (
-          <button className="btn mt-2 w-full bg-black/5 py-2.5 text-sm font-semibold" onClick={() => complete('delivered')}><Check size={16} /> Al afgeleverd</button>
+          <button className="btn mt-2 w-full bg-black/5 dark:bg-white/10 py-2.5 text-sm font-semibold" onClick={() => complete('delivered')}><Check size={16} /> Al afgeleverd</button>
         )}
         {showList && (
-          <div className="mt-3 grid grid-cols-2 gap-2 border-t border-black/10 pt-3">
-            <button className="btn bg-black/5 py-2.5 text-sm" onClick={() => next.lat !== undefined && openExternal('google', { lat: next.lat, lng: next.lng! })}>Google Maps</button>
-            <button className="btn bg-black/5 py-2.5 text-sm" onClick={() => next.lat !== undefined && openExternal('apple', { lat: next.lat, lng: next.lng! })}>Apple Kaarten</button>
-            <Link href="/deliveries" className="btn col-span-2 bg-black/5 py-2.5 text-sm">Alle leveringen & afleverbewijs</Link>
+          <div className="mt-3 grid grid-cols-2 gap-2 border-t border-black/10 pt-3 dark:border-white/10">
+            <button className="btn bg-black/5 dark:bg-white/10 py-2.5 text-sm" onClick={() => next.lat !== undefined && openExternal('google', { lat: next.lat, lng: next.lng! })}>Google Maps</button>
+            <button className="btn bg-black/5 dark:bg-white/10 py-2.5 text-sm" onClick={() => next.lat !== undefined && openExternal('apple', { lat: next.lat, lng: next.lng! })}>Apple Kaarten</button>
+            <Link href="/deliveries" className="btn col-span-2 bg-black/5 dark:bg-white/10 py-2.5 text-sm">Alle leveringen & afleverbewijs</Link>
           </div>
         )}
       </div>

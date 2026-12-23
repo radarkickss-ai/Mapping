@@ -1,5 +1,8 @@
 @import 'tailwindcss';
 
+/* Donkere modus via de klasse .dark (niet via systeeminstelling): de app kiest zelf. */
+@custom-variant dark (&:where(.dark, .dark *));
+
 @theme {
   --color-navy-950: #050a14;
   --color-navy-900: #0a1426;

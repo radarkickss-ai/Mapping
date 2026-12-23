@@ -4,7 +4,7 @@ import type { DeliveryStatus, OptimizationMode, ParsedAddress, Place, ProofOfDel
 import { DEFAULT_SETTINGS, FINAL_STATUSES } from '../types';
 import { nowIso, uuid } from '../util';
 
-export function createRoute(input: { userId: string; name?: string; mode?: OptimizationMode; start?: Place; end?: Place; startTime?: string; settings?: UserSettings }): Route {
+export function createRoute(input: { userId: string; name?: string; mode?: OptimizationMode; start?: Place; end?: Place; startTime?: string; keepOrder?: boolean; settings?: UserSettings }): Route {
   const settings = input.settings ?? DEFAULT_SETTINGS;
   const now = nowIso();
   const date = new Date();
@@ -21,6 +21,7 @@ export function createRoute(input: { userId: string; name?: string; mode?: Optim
     breaks: settings.breaks,
     stops: [],
     warnings: [],
+    keepOrder: input.keepOrder ?? false,
     createdAt: now,
     updatedAt: now,
     version: 1,

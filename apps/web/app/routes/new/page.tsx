@@ -9,7 +9,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { AddressAutocomplete } from '@/components/AddressAutocomplete';
 import { ErrorNote, PageHeader } from '@/components/ui';
 import { api } from '@/lib/api';
-import { scanImages, toJpegBase64 } from '@/lib/scan';
+import { MAX_SCAN_PHOTOS, scanImages, toJpegBase64 } from '@/lib/scan';
+import { getScanOrder } from '@/lib/theme';
 import { useStore } from '@/lib/store';
 
 type Tab = 'scan' | 'paste' | 'file' | 'single';
@@ -32,6 +33,7 @@ export default function NewRoutePage() {
   }, []);
   const [photos, setPhotos] = useState<{ mediaType: 'image/jpeg'; data: string; preview: string }[]>([]);
   const [scanning, setScanning] = useState(false);
+  const [scanProgress, setScanProgress] = useState<string | null>(null);
   const [unreadable, setUnreadable] = useState<string[]>([]);
   const [autoPlan, setAutoPlan] = useState(true);
   const photoRef = useRef<HTMLInputElement>(null);
@@ -40,6 +42,7 @@ export default function NewRoutePage() {
   const [editing, setEditing] = useState<number | null>(null);
   const [name, setName] = useState(`Route ${new Date().toLocaleDateString('nl-NL', { day: 'numeric', month: 'long' })}`);
   const [mode, setMode] = useState<OptimizationMode>(settings.defaultOptimizationMode);
+  const [keepOrder, setKeepOrder] = useState(false);
   const [startText, setStartText] = useState(settings.defaultStart?.label ?? '');
   const [start, setStart] = useState(settings.defaultStart);
   const [startTime, setStartTime] = useState(() => {
@@ -88,8 +91,8 @@ export default function NewRoutePage() {
   const addPhotos = async (files: FileList) => {
     setError(null);
     try {
-      const next = await Promise.all(Array.from(files).slice(0, 6 - photos.length).map((f) => toJpegBase64(f)));
-      setPhotos((p) => [...p, ...next].slice(0, 6));
+      const next = await Promise.all(Array.from(files).slice(0, MAX_SCAN_PHOTOS - photos.length).map((f) => toJpegBase64(f)));
+      setPhotos((p) => [...p, ...next].slice(0, MAX_SCAN_PHOTOS));
     } catch {
       setError('Foto kon niet worden gelezen. Probeer een JPEG- of PNG-foto.');
     }
@@ -97,11 +100,14 @@ export default function NewRoutePage() {
 
   const scan = async () => {
     setError(null);
+    setScanProgress(null);
     setScanning(true);
     try {
-      const r = await scanImages(photos.map(({ mediaType, data }) => ({ mediaType, data })));
+      const r = await scanImages(photos.map(({ mediaType, data }) => ({ mediaType, data })), (d, t) => t > 3 && setScanProgress(`${d}/${t} foto's gelezen`));
+      setScanProgress(null);
       if (!r.addresses.length) setError('Er zijn geen adressen gevonden op de foto. Maak een scherpere foto met de hele lijst in beeld.');
       add(r.addresses);
+      if (r.addresses.length) setKeepOrder(getScanOrder() === 'list');
       setUnreadable(r.unreadable);
       setPhotos([]);
     } catch (e) {
@@ -140,10 +146,10 @@ export default function NewRoutePage() {
       const [h, m] = startTime.split(':').map(Number);
       const st = new Date();
       st.setHours(h, m, 0, 0);
-      const route = newRoute({ name, mode, start: startPlace, startTime: st.toISOString() });
+      const route = newRoute({ name, mode, start: startPlace, startTime: st.toISOString(), keepOrder });
       const { failed, mock } = await importAddresses(route.id, list, (d, t) => setProgress(`${d}/${t} adressen gegeocodeerd`));
       if (autoPlan) {
-        setProgress('Route optimaliseren…');
+        setProgress(keepOrder ? 'Route in lijstvolgorde berekenen…' : 'Route optimaliseren…');
         await optimize(route.id, mode);
       }
       setProgress(null);
@@ -170,7 +176,7 @@ export default function NewRoutePage() {
             {tab === 'scan' && (
               <div className="space-y-3">
                 <p className="text-sm text-white/60">
-                  Maak een foto van je papieren rittenlijst (meerdere pagina’s mogen, max. 6). SwiftRoute leest de adressen uit; jij controleert ze, daarna wordt de route automatisch gepland.
+                  Maak een foto van je papieren rittenlijst (meerdere pagina’s mogen, max. 20). SwiftRoute leest de adressen uit; jij controleert ze, daarna wordt de route automatisch gepland.
                 </p>
                 <div className="flex flex-wrap gap-2">
                   {photos.map((p, i) => (
@@ -180,7 +186,7 @@ export default function NewRoutePage() {
                       <span className="absolute bottom-1 left-1 rounded bg-black/60 px-1 text-[10px]">p. {i + 1}</span>
                     </div>
                   ))}
-                  {photos.length < 6 && (
+                  {photos.length < MAX_SCAN_PHOTOS && (
                     <button className="flex h-28 w-20 flex-col items-center justify-center gap-1 rounded-lg border-2 border-dashed border-white/15 text-xs text-white/50" onClick={() => photoRef.current?.click()}>
                       <Camera size={20} /> {photos.length ? 'Pagina +' : 'Foto'}
                     </button>
@@ -188,7 +194,7 @@ export default function NewRoutePage() {
                   <input ref={photoRef} type="file" accept="image/*" capture="environment" multiple className="hidden" onChange={(e) => { if (e.target.files?.length) void addPhotos(e.target.files); e.target.value = ''; }} />
                 </div>
                 <button className="btn-primary" disabled={!photos.length || scanning} onClick={scan}>
-                  <Camera size={18} /> {scanning ? 'Adressen uitlezen…' : `Lees adressen uit${photos.length ? ` (${photos.length} foto${photos.length > 1 ? '’s' : ''})` : ''}`}
+                  <Camera size={18} /> {scanning ? `Adressen uitlezen…${scanProgress ? ` ${scanProgress}` : ''}` : `Lees adressen uit${photos.length ? ` (${photos.length} foto${photos.length > 1 ? '’s' : ''})` : ''}`}
                 </button>
                 <p className="text-xs text-white/40">Tip: leg de lijst plat, goed belicht en recht in beeld. Onzeker gelezen adressen worden gemarkeerd.</p>
                 {unreadable.length > 0 && (
@@ -312,15 +318,18 @@ export default function NewRoutePage() {
               <label className="label">Optimalisatie</label>
               <div className="grid gap-1.5">
                 {(['fastest', 'shortest', 'smart'] as const).map((m) => (
-                  <button key={m} onClick={() => setMode(m)} className={`rounded-xl border px-3 py-2 text-left text-sm ${mode === m ? 'border-neon-500 bg-neon-500/10 text-neon-400' : 'border-white/10 text-white/70'}`}>
+                  <button key={m} onClick={() => { setMode(m); setKeepOrder(false); }} className={`rounded-xl border px-3 py-2 text-left text-sm ${mode === m && !keepOrder ? 'border-neon-500 bg-neon-500/10 text-neon-400' : 'border-white/10 text-white/70'}`}>
                     {modeLabel(m)}
                   </button>
                 ))}
+                <button onClick={() => setKeepOrder(true)} className={`rounded-xl border px-3 py-2 text-left text-sm ${keepOrder ? 'border-neon-500 bg-neon-500/10 text-neon-400' : 'border-white/10 text-white/70'}`}>
+                  Lijstvolgorde: rijden zoals op de lijst/scan (niet optimaliseren)
+                </button>
               </div>
             </div>
             <label className="flex items-center gap-2 text-sm text-white/70">
               <input type="checkbox" className="h-4 w-4 accent-[#1ff28a]" checked={autoPlan} onChange={(e) => setAutoPlan(e.target.checked)} />
-              Route direct optimaliseren en plannen
+              {keepOrder ? 'Route direct plannen' : 'Route direct optimaliseren en plannen'}
             </label>
             <ErrorNote error={error} />
             {progress && <div className="text-sm text-neon-400">{progress}</div>}

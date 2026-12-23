@@ -43,3 +43,12 @@ describe('databasemapping', () => {
   });
 });
 
+
+describe('lijstvolgorde zonder databasekolom', () => {
+  it('rowToRoute laat keepOrder weg als de kolom ontbreekt', async () => {
+    const { rowToRoute } = await import('../src/db');
+    const base = { id: 'r1', route_name: 'x', optimization_mode: 'smart', status: 'draft', start_time: new Date().toISOString(), vehicle: { type: 'van' }, breaks: [], warnings: [], version: 1, created_at: '', updated_at: '' };
+    expect('keepOrder' in rowToRoute(base as never, [])).toBe(false);
+    expect(rowToRoute({ ...base, keep_order: true } as never, []).keepOrder).toBe(true);
+  });
+});

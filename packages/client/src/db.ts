@@ -23,6 +23,7 @@ export function routeToRow(r: Route) {
     warnings: r.warnings,
     geometry: r.geometry ?? null,
     routing_provider: r.routingProvider ?? null,
+    keep_order: r.keepOrder ?? false,
     version: r.version,
   };
 }
@@ -126,6 +127,7 @@ export function rowToRoute(r: Row, stops: Row[]): Route {
     userId: r.user_id,
     name: r.route_name,
     mode: r.optimization_mode,
+    ...(typeof r.keep_order === 'boolean' ? { keepOrder: r.keep_order } : {}),
     status: r.status,
     start: start ? { ...start, label: r.start_label ?? 'Start' } : undefined,
     end: end ? { ...end, label: r.end_label ?? 'Eind' } : undefined,

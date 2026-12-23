@@ -91,6 +91,39 @@ describe('route-optimalisatie (60 en 100 adressen)', () => {
     }, 15000);
   }
 
+  it('lijstvolgorde: niet optimaliseren, wel ETA\'s; maakt een optimalisatie ongedaan', async () => {
+    const route = await buildRoute(20);
+    const listIds = [...route.stops].sort((a, b) => a.originalSequence - b.originalSequence).map((s) => s.id);
+    const optimized = planRoute(route, await mockMatrixFor(route), { timeLimitMs: 300 }).route;
+    const optIds = [...optimized.stops].sort((a, b) => a.sequence - b.sequence).map((s) => s.id);
+    expect(optIds).not.toEqual(listIds);
+    // Optimalisatie ongedaan maken: terug naar de volgorde van de rittenlijst.
+    const undone = planRoute({ ...optimized, keepOrder: true }, await mockMatrixFor(optimized)).route;
+    expect([...undone.stops].sort((a, b) => a.sequence - b.sequence).map((s) => s.id)).toEqual(listIds);
+    expect(undone.stops.every((s) => s.eta)).toBe(true);
+    expect(undone.comparison!.savedSec).toBe(0);
+  });
+
+  it('lijstvolgorde tijdens de rit: huidige stop eerst, overgeslagen stop achteraan', async () => {
+    const route = await buildRoute(8);
+    const list = [...route.stops].sort((a, b) => a.originalSequence - b.originalSequence);
+    const r = {
+      ...route,
+      keepOrder: true,
+      status: 'active' as const,
+      stops: route.stops.map((s) =>
+        s.id === list[0].id ? { ...s, status: 'delivered' as const, completedAt: new Date().toISOString() }
+        : s.id === list[1].id ? { ...s, status: 'retry' as const }
+        : s.id === list[2].id ? { ...s, status: 'en_route' as const }
+        : s),
+    };
+    const opts = { reoptimize: true, origin: { lat: 52.37, lng: 4.9 } };
+    const pp = planningPoints(r, opts);
+    const out = planRoute(r, await new MockRoutingProvider().matrix(pp.points), opts).route;
+    const ids = [...out.stops].sort((a, b) => a.sequence - b.sequence).map((s) => s.id);
+    expect(ids).toEqual([list[0].id, list[2].id, ...list.slice(3).map((s) => s.id), list[1].id]);
+  });
+
   it('slaat stops zonder locatie over en waarschuwt', async () => {
     const route = await buildRoute(10);
     route.stops[3] = { ...route.stops[3], lat: undefined, lng: undefined, geocodeStatus: 'failed' };

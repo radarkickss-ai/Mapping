@@ -1,3 +1,4 @@
+import { MAX_SCAN_PHOTOS, scanInBatches } from '@swiftroute/client';
 import * as SecureStore from 'expo-secure-store';
 import {
   dedupeAddresses, findDuplicates, formatAddress, modeLabel, parseAddressLine, parseCsvAddresses, rowsToAddresses, splitAddressText, validateAddress,
@@ -23,10 +24,12 @@ export default function ImportScreen() {
   const importAddresses = useStore((st) => st.importAddresses);
   const optimize = useStore((st) => st.optimize);
   const [scanning, setScanning] = useState(false);
+  const [scanProgress, setScanProgress] = useState<string | null>(null);
   const [unreadable, setUnreadable] = useState<string[]>([]);
   const [text, setText] = useState('');
   const [list, setList] = useState<ParsedAddress[]>([]);
   const [mode, setMode] = useState<OptimizationMode>(settings.defaultOptimizationMode);
+  const [keepOrder, setKeepOrder] = useState(false);
   const [startText, setStartText] = useState(settings.defaultStart?.label ?? '');
   const [start, setStart] = useState(settings.defaultStart);
   const [error, setError] = useState<string | null>(null);
@@ -78,7 +81,7 @@ export default function ImportScreen() {
 
   /** Foto's van de papieren rittenlijst → adressen (server leest ze uit), daarna controleren. */
   const scanList = () =>
-    Alert.alert('Rittenlijst scannen', 'Maak een foto van je lijst of kies foto’s (max. 6 pagina’s).', [
+    Alert.alert('Rittenlijst scannen', 'Maak een foto van je lijst of kies foto’s (max. 20 pagina’s).', [
       { text: 'Camera', onPress: () => void pickAndScan('camera') },
       { text: 'Fotobibliotheek', onPress: () => void pickAndScan('library') },
       { text: 'Annuleren', style: 'cancel' },
@@ -90,21 +93,25 @@ export default function ImportScreen() {
     if (!perm.granted) return setError('Geef toestemming voor de camera/foto’s om te scannen.');
     const res = source === 'camera'
       ? await ImagePicker.launchCameraAsync({ quality: 1 })
-      : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsMultipleSelection: true, selectionLimit: 6, quality: 1 });
+      : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsMultipleSelection: true, selectionLimit: MAX_SCAN_PHOTOS, quality: 1 });
     if (res.canceled) return;
     setScanning(true);
+    setScanProgress(null);
     try {
       const images = [];
-      for (const asset of res.assets.slice(0, 6)) {
-        // Verkleinen tot max. 2000 px: scherp genoeg voor tekst, klein genoeg voor de upload.
+      for (const asset of res.assets.slice(0, MAX_SCAN_PHOTOS)) {
+        // Verkleinen tot max. 1800 px: scherp genoeg voor tekst, klein genoeg voor de upload.
         const ctx = ImageManipulator.manipulate(asset.uri);
-        if (Math.max(asset.width, asset.height) > 2000) ctx.resize(asset.width >= asset.height ? { width: 2000 } : { height: 2000 });
-        const out = await (await ctx.renderAsync()).saveAsync({ format: SaveFormat.JPEG, compress: 0.85, base64: true });
+        if (Math.max(asset.width, asset.height) > 1800) ctx.resize(asset.width >= asset.height ? { width: 1800 } : { height: 1800 });
+        const out = await (await ctx.renderAsync()).saveAsync({ format: SaveFormat.JPEG, compress: 0.8, base64: true });
         if (out.base64) images.push({ mediaType: 'image/jpeg' as const, data: out.base64 });
       }
-      const r = await scanWithCode(images);
+      const r = await scanInBatches(images, scanWithCode, (d, t) => t > 3 && setScanProgress(`${d}/${t} foto's gelezen`));
+      setScanProgress(null);
       if (!r.addresses.length) setError('Geen adressen gevonden. Maak een scherpere foto met de hele lijst in beeld.');
       add(r.addresses);
+      // Gescande lijst: standaard in scanvolgorde rijden (te wisselen naar Optimaliseren).
+      if (r.addresses.length) setKeepOrder(true);
       setUnreadable(r.unreadable);
     } catch (e) {
       setError((e as Error).message);
@@ -131,9 +138,9 @@ export default function ImportScreen() {
         if (results[0].status === 'failed') throw new Error('Startadres niet gevonden.');
         startPlace = { label: results[0].formattedAddress, lat: results[0].lat, lng: results[0].lng };
       }
-      const route = newRoute({ mode, start: startPlace, startTime: new Date().toISOString() });
+      const route = newRoute({ mode, start: startPlace, startTime: new Date().toISOString(), keepOrder });
       const { failed } = await importAddresses(route.id, list, (d, t) => setProgress(`${d}/${t} gegeocodeerd`));
-      setProgress('Route optimaliseren…');
+      setProgress(keepOrder ? 'Route in lijstvolgorde berekenen…' : 'Route optimaliseren…');
       await optimize(route.id, mode);
       setProgress(null);
       setList([]);
@@ -147,7 +154,7 @@ export default function ImportScreen() {
 
   return (
     <Screen title="Adressen">
-      <Button title={scanning ? 'Adressen uitlezen…' : '📷 Scan rittenlijst'} onPress={scanList} loading={scanning} big />
+      <Button title={scanning ? `Adressen uitlezen…${scanProgress ? ` ${scanProgress}` : ''}` : '📷 Scan rittenlijst'} onPress={scanList} loading={scanning} big />
       {unreadable.length > 0 && <Note tone="warn" text={`Niet leesbaar, voeg handmatig toe: ${unreadable.join(' · ')}`} />}
       <Card style={{ gap: 8, zIndex: 20 }}>
         <Text style={s.label}>Adres zoeken</Text>
@@ -211,7 +218,8 @@ export default function ImportScreen() {
           <Button title="📍" variant="secondary" onPress={useMyLocation} />
         </View>
         <Text style={s.label}>Optimalisatie</Text>
-        <Segmented value={mode} options={(['fastest', 'shortest', 'smart'] as const).map((m) => [m, modeLabel(m)] as [OptimizationMode, string])} onChange={setMode} />
+        <Segmented value={keepOrder ? 'list' : 'smart'} options={[['smart', 'Optimaliseren'], ['list', 'Lijstvolgorde']]} onChange={(v) => setKeepOrder(v === 'list')} />
+        {!keepOrder && <Segmented value={mode} options={(['fastest', 'shortest', 'smart'] as const).map((m) => [m, modeLabel(m)] as [OptimizationMode, string])} onChange={setMode} />}
       </Card>
       {error && <Note tone="error" text={error} />}
       {progress && <Note tone="ok" text={progress} />}

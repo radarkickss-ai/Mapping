@@ -32,6 +32,8 @@ export interface PlanOptions {
    * terug op de ingebouwde solver.
    */
   presetOrder?: number[];
+  /** Volgorde van de lijst aanhouden (geen optimalisatie). Standaard: route.keepOrder. */
+  keepOrder?: boolean;
 }
 
 const isDone = (s: Stop) => FINAL_STATUSES.includes(s.status);
@@ -135,6 +137,26 @@ function buildProblem(route: Route, pp: PlanningPoints, matrix: TravelMatrix, de
   };
 }
 
+/**
+ * Lijstvolgorde: de stops in de volgorde waarin ze zijn ingevoerd/gescand (originalSequence).
+ * De huidige bestemming blijft eerst; stops die later opnieuw moeten ('retry') gaan achteraan.
+ */
+function listOrderNodes(route: Route, pp: PlanningPoints): number[] {
+  const byId = new Map(route.stops.map((s) => [s.id, s]));
+  const current = new Set(pp.lockedStopIds.filter((id) => byId.get(id)?.status === 'en_route'));
+  return pp.nodes
+    .map((nd, idx) => ({ nd, idx }))
+    .filter(({ nd, idx }) => nd.kind === 'stop' && idx !== 0)
+    .map(({ nd, idx }) => ({ s: byId.get((nd as { stopId: string }).stopId)!, idx }))
+    .sort(
+      (a, b) =>
+        Number(current.has(b.s.id)) - Number(current.has(a.s.id)) ||
+        Number(a.s.status === 'retry') - Number(b.s.status === 'retry') ||
+        a.s.originalSequence - b.s.originalSequence,
+    )
+    .map(({ idx }) => idx);
+}
+
 /** Controleer of een externe volgorde elke stop exact één keer bevat en de vaste prefix respecteert. */
 export function isValidOrder(problem: SolverProblem, order: number[]): boolean {
   if (order.length !== problem.n) return false;
@@ -185,9 +207,13 @@ export function planRoute(route: Route, matrix: TravelMatrix, opts: PlanOptions 
   }
   const departure = opts.departure ?? (opts.reoptimize ? new Date() : new Date(route.startTime));
   const problem = buildProblem(route, pp, matrix, departure, opts);
-  const result = opts.presetOrder && isValidOrder(problem, opts.presetOrder)
-    ? { order: opts.presetOrder, schedule: simulate(problem, opts.presetOrder), elapsedMs: 0, iterations: 0, objective: 0 }
-    : solve(problem);
+  const keepOrder = opts.keepOrder ?? route.keepOrder ?? false;
+  const listOrder = keepOrder ? listOrderNodes(route, pp) : undefined;
+  const result = listOrder
+    ? { order: listOrder, schedule: simulate({ ...problem, fixedPrefix: [] }, listOrder), elapsedMs: 0, iterations: 0, objective: 0 }
+    : opts.presetOrder && isValidOrder(problem, opts.presetOrder)
+      ? { order: opts.presetOrder, schedule: simulate(problem, opts.presetOrder), elapsedMs: 0, iterations: 0, objective: 0 }
+      : solve(problem);
   const stopMap = new Map(route.stops.map((s) => [s.id, { ...s }]));
   const nodeStop = (idx: number) => {
     const nd = pp.nodes[idx];
