@@ -9,7 +9,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { AddressAutocomplete } from '@/components/AddressAutocomplete';
 import { ErrorNote, PageHeader } from '@/components/ui';
 import { api } from '@/lib/api';
-import { scanImages, toJpegBase64 } from '@/lib/scan';
+import { MAX_SCAN_PHOTOS, scanImages, toJpegBase64 } from '@/lib/scan';
 import { useStore } from '@/lib/store';
 
 type Tab = 'scan' | 'paste' | 'file' | 'single';
@@ -32,6 +32,7 @@ export default function NewRoutePage() {
   }, []);
   const [photos, setPhotos] = useState<{ mediaType: 'image/jpeg'; data: string; preview: string }[]>([]);
   const [scanning, setScanning] = useState(false);
+  const [scanProgress, setScanProgress] = useState<string | null>(null);
   const [unreadable, setUnreadable] = useState<string[]>([]);
   const [autoPlan, setAutoPlan] = useState(true);
   const photoRef = useRef<HTMLInputElement>(null);
@@ -88,8 +89,8 @@ export default function NewRoutePage() {
   const addPhotos = async (files: FileList) => {
     setError(null);
     try {
-      const next = await Promise.all(Array.from(files).slice(0, 6 - photos.length).map((f) => toJpegBase64(f)));
-      setPhotos((p) => [...p, ...next].slice(0, 6));
+      const next = await Promise.all(Array.from(files).slice(0, MAX_SCAN_PHOTOS - photos.length).map((f) => toJpegBase64(f)));
+      setPhotos((p) => [...p, ...next].slice(0, MAX_SCAN_PHOTOS));
     } catch {
       setError('Foto kon niet worden gelezen. Probeer een JPEG- of PNG-foto.');
     }
@@ -97,9 +98,11 @@ export default function NewRoutePage() {
 
   const scan = async () => {
     setError(null);
+    setScanProgress(null);
     setScanning(true);
     try {
-      const r = await scanImages(photos.map(({ mediaType, data }) => ({ mediaType, data })));
+      const r = await scanImages(photos.map(({ mediaType, data }) => ({ mediaType, data })), (d, t) => t > 3 && setScanProgress(`${d}/${t} foto's gelezen`));
+      setScanProgress(null);
       if (!r.addresses.length) setError('Er zijn geen adressen gevonden op de foto. Maak een scherpere foto met de hele lijst in beeld.');
       add(r.addresses);
       setUnreadable(r.unreadable);
@@ -170,7 +173,7 @@ export default function NewRoutePage() {
             {tab === 'scan' && (
               <div className="space-y-3">
                 <p className="text-sm text-white/60">
-                  Maak een foto van je papieren rittenlijst (meerdere pagina’s mogen, max. 6). SwiftRoute leest de adressen uit; jij controleert ze, daarna wordt de route automatisch gepland.
+                  Maak een foto van je papieren rittenlijst (meerdere pagina’s mogen, max. 20). SwiftRoute leest de adressen uit; jij controleert ze, daarna wordt de route automatisch gepland.
                 </p>
                 <div className="flex flex-wrap gap-2">
                   {photos.map((p, i) => (
@@ -180,7 +183,7 @@ export default function NewRoutePage() {
                       <span className="absolute bottom-1 left-1 rounded bg-black/60 px-1 text-[10px]">p. {i + 1}</span>
                     </div>
                   ))}
-                  {photos.length < 6 && (
+                  {photos.length < MAX_SCAN_PHOTOS && (
                     <button className="flex h-28 w-20 flex-col items-center justify-center gap-1 rounded-lg border-2 border-dashed border-white/15 text-xs text-white/50" onClick={() => photoRef.current?.click()}>
                       <Camera size={20} /> {photos.length ? 'Pagina +' : 'Foto'}
                     </button>
@@ -188,7 +191,7 @@ export default function NewRoutePage() {
                   <input ref={photoRef} type="file" accept="image/*" capture="environment" multiple className="hidden" onChange={(e) => { if (e.target.files?.length) void addPhotos(e.target.files); e.target.value = ''; }} />
                 </div>
                 <button className="btn-primary" disabled={!photos.length || scanning} onClick={scan}>
-                  <Camera size={18} /> {scanning ? 'Adressen uitlezen…' : `Lees adressen uit${photos.length ? ` (${photos.length} foto${photos.length > 1 ? '’s' : ''})` : ''}`}
+                  <Camera size={18} /> {scanning ? `Adressen uitlezen…${scanProgress ? ` ${scanProgress}` : ''}` : `Lees adressen uit${photos.length ? ` (${photos.length} foto${photos.length > 1 ? '’s' : ''})` : ''}`}
                 </button>
                 <p className="text-xs text-white/40">Tip: leg de lijst plat, goed belicht en recht in beeld. Onzeker gelezen adressen worden gemarkeerd.</p>
                 {unreadable.length > 0 && (

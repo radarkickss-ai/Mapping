@@ -11,7 +11,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AddressAutocomplete } from '@/components/AddressAutocomplete';
 import { openExternal } from '@/components/ExternalNav';
 import type { PlanMapProps } from '@/components/PlanMap';
-import { scanImages, toJpegBase64 } from '@/lib/scan';
+import { MAX_SCAN_PHOTOS, scanImages, toJpegBase64 } from '@/lib/scan';
 import { useRoute, useStore } from '@/lib/store';
 import { useMapTheme } from '@/lib/theme';
 
@@ -119,13 +119,13 @@ export default function MapHome() {
   /** Foto('s) van de papieren rittenlijst → adressen direct in de rit. */
   const scanPhotos = async (files: FileList) => {
     setError(null);
-    setWorking('Rittenlijst lezen…');
+    setWorking(files.length > 1 ? `${Math.min(files.length, MAX_SCAN_PHOTOS)} foto's voorbereiden…` : 'Rittenlijst lezen…');
     try {
-      const images = await Promise.all(Array.from(files).slice(0, 6).map(async (f) => {
+      const images = await Promise.all(Array.from(files).slice(0, MAX_SCAN_PHOTOS).map(async (f) => {
         const { mediaType, data } = await toJpegBase64(f);
         return { mediaType, data };
       }));
-      const res = await scanImages(images);
+      const res = await scanImages(images, (d, t) => t > 1 && setWorking(`Rittenlijst lezen… ${d}/${t} foto's`));
       if (!res.addresses.length) throw new Error('Geen adressen gevonden op de foto. Maak een scherpere foto met de hele lijst in beeld.');
       setWorking(`${res.addresses.length} adressen opzoeken…`);
       const r = ensureRoute();
