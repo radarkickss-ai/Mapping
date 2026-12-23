@@ -35,7 +35,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ z: string; x: s
   const styles = ['relative-delay', night ? 'relative0-dark' : 'relative0'];
   try {
     for (const style of styles) {
-      const url = `https://api.tomtom.com/traffic/map/4/tile/flow/${style}/${z}/${x}/${y}.png?key=${encodeURIComponent(key)}&tileSize=256&thickness=6`;
+      const url = `https://api.tomtom.com/traffic/map/4/tile/flow/${style}/${z}/${x}/${y}.png?key=${encodeURIComponent(key)}&tileSize=256&thickness=3`;
       const r = await fetch(url, { cache: 'no-store' });
       if (r.status === 403 || r.status === 429) return new Response('Verkeer niet beschikbaar.', { status: 502 });
       if (!r.ok) continue;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MockRoutingProvider, osrmJunction, pickRoute, preferenceForMode, relativeAngle, TomTomTrafficProvider, tomtomManeuver, type FetchLike } from '../src';
+import { destinationSide, MockRoutingProvider, osrmJunction, pickRoute, preferenceForMode, relativeAngle, TomTomTrafficProvider, tomtomManeuver, type FetchLike } from '../src';
 
 describe('routekeuze', () => {
   const routes = [
@@ -104,5 +104,21 @@ describe('alleen echte afslagen', () => {
     expect(s.map((x) => x.maneuver)).toEqual(['depart', 'right', 'arrive']);
     expect(s[0].distanceM).toBe(300);
     expect(s[1].distanceM).toBe(120);
+  });
+});
+
+describe('destinationSide', () => {
+  // Noordwaarts over de Ceintuurbaan-achtige lijn (lat neemt toe).
+  const line: [number, number][] = [[52.3530, 4.8950], [52.3535, 4.8950], [52.3540, 4.8950]];
+  it('adres oostelijk bij noordwaarts rijden = rechts', () => {
+    expect(destinationSide(line, { lat: 52.3540, lng: 4.8952 })?.side).toBe('right');
+  });
+  it('adres westelijk = links', () => {
+    expect(destinationSide(line, { lat: 52.3540, lng: 4.8948 })?.side).toBe('left');
+  });
+  it('adres recht vooruit = ahead, met afstand', () => {
+    const r = destinationSide(line, { lat: 52.35405, lng: 4.8950 });
+    expect(r?.side).toBe('ahead');
+    expect(r!.offsetM).toBeGreaterThan(4);
   });
 });

@@ -1,6 +1,6 @@
 'use client';
 import {
-  announcementStage, buildRouteIndex, formatClock, formatDuration, formatNavDistance, haversineM, maneuverText, navProgress, nextStop, preferenceForMode, routeProgress,
+  announcementStage, buildRouteIndex, destinationSide, formatClock, formatDuration, formatNavDistance, haversineM, maneuverText, navProgress, nextStop, preferenceForMode, routeProgress,
   significantSteps, sliceRoute, stepPositions, type NavStep, type RouteIndex,
 } from '@swiftroute/core';
 import { Check, ExternalLink, List, LocateFixed, Volume2, VolumeX, X } from 'lucide-react';
@@ -201,7 +201,17 @@ export default function NavigatePage() {
     const at = leg.stepAlong[nextIdx];
     return sliceRoute(leg.idx, at - 35, at + 30);
   }, [leg, nextIdx, near]);
-  const arrived = !!(fix && next?.lat !== undefined && (haversineM(fix, { lat: next.lat, lng: next.lng! }) < 50 || (progress && progress.remainingM < 35)));
+  // Pas "aangekomen" vlak bij de deur, niet al 50 m ervoor.
+  const arrived = !!(fix && next?.lat !== undefined && (haversineM(fix, { lat: next.lat, lng: next.lng! }) < 30 || (progress && progress.remainingM < 25)));
+  // Laatste stuk: geen afslagen meer, alleen nog naar het huisnummer.
+  const finalApproach = !arrived && !!progress && step?.maneuver === 'arrive' && progress.remainingM < 400;
+  const side = useMemo(() => (leg && next?.lat !== undefined ? destinationSide(leg.coords, { lat: next.lat, lng: next.lng! }) : undefined), [leg, next?.lat, next?.lng]);
+  const houseNo = next ? [next.houseNumber, next.houseNumberAddition].filter(Boolean).join('-') : '';
+  const sideText = side?.side === 'left' ? 'aan je linkerkant' : side?.side === 'right' ? 'aan je rechterkant' : 'recht vooruit';
+  const dest = useMemo(
+    () => (next?.lat !== undefined ? { lat: next.lat, lng: next.lng!, stopId: next.id, label: houseNo ? `${houseNo}` : `Stop ${next.sequence}` } : undefined),
+    [next?.id, next?.lat, next?.lng, houseNo, next?.sequence],
+  );
 
   // Gesproken aanwijzingen: ver, dichtbij en nu.
   useEffect(() => {
@@ -211,16 +221,18 @@ export default function NavigatePage() {
     const key = `${progress.nextStep}:${stage}`;
     if (spoken.current.has(key)) return;
     spoken.current.add(key);
-    const text = maneuverText(step);
+    const text = step.maneuver === 'arrive'
+      ? `Bestemming${houseNo ? `, nummer ${houseNo.replace('-', ' ')}` : ''}, ${sideText.replace('je ', 'de ')}`
+      : maneuverText(step);
     speak(stage === 'now' ? text : `Over ${formatNavDistance(progress.distToNextM).replace(' m', ' meter').replace(' km', ' kilometer')}, ${text.charAt(0).toLowerCase()}${text.slice(1)}`);
-  }, [voice, progress, step, fix?.speed]);
+  }, [voice, progress, step, fix?.speed, houseNo, sideText]);
 
   useEffect(() => {
     if (arrived && next && voice && !spoken.current.has(`arrived:${next.id}`)) {
       spoken.current.add(`arrived:${next.id}`);
-      speak(`Je bent aangekomen bij stop ${next.sequence}, ${next.street ?? ''} ${next.houseNumber ?? ''}`);
+      speak(`Aangekomen, ${next.street ?? ''} ${houseNo.replace('-', ' ')}, ${sideText.replace('je ', 'de ')}`);
     }
-  }, [arrived, next, voice]);
+  }, [arrived, next, voice, houseNo, sideText]);
 
   // Live verkeer: elke 2 min kijken of er een snellere route is (file ontstaan of opgelost), zoals Apple Kaarten.
   const latest = useRef({ fix, leg, progress, next, voice });
@@ -319,17 +331,36 @@ export default function NavigatePage() {
         overview={overview}
         onUserMove={() => setFollow(false)}
         night={night}
-        insets={{ top: 150, bottom: 190 }}
+        dest={dest}
+        approachM={progress?.remainingM}
+        insets={{ top: finalApproach ? 190 : 150, bottom: 190 }}
       />
 
       {/* Instructiekaart zoals Apple Kaarten: donker, grote pijl met kruispunt, afstand, straat, rijstroken, "Dan" */}
       <div className="absolute inset-x-2 top-[max(8px,env(safe-area-inset-top))] z-10 space-y-1.5">
         <div className="overflow-hidden rounded-[22px] bg-[#1c1c1e]/95 text-white shadow-2xl ring-1 ring-white/10 backdrop-blur">
           <div className="flex items-center gap-3 px-4 py-3">
-            <ManeuverIcon kind={arrived ? 'arrive' : step?.maneuver} junction={arrived ? undefined : step?.junction} size={64} className="shrink-0" />
+            <ManeuverIcon kind={arrived ? 'arrive' : finalApproach ? (side?.side === 'left' ? 'slight-left' : side?.side === 'right' ? 'slight-right' : 'arrive') : step?.maneuver} junction={arrived || finalApproach ? undefined : step?.junction} size={64} className="shrink-0" />
             <div className="min-w-0 flex-1">
               {arrived ? (
-                <div className="text-[28px] font-bold leading-tight">Aangekomen</div>
+                <>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[28px] font-bold leading-none">Aangekomen</span>
+                    {houseNo && <span className="shrink-0 whitespace-nowrap rounded-lg bg-[#ff3b30] px-2 py-1 text-[20px] font-extrabold leading-none">{houseNo}</span>}
+                  </div>
+                  <div className="mt-1 truncate text-[17px] font-semibold text-white/70">{side?.side === 'left' ? '← links' : side?.side === 'right' ? 'rechts →' : ''} {next.street ?? next.formattedAddress}</div>
+                </>
+              ) : finalApproach && progress ? (
+                <>
+                  <div className="flex items-baseline gap-3">
+                    <span className="text-[34px] font-bold leading-none tracking-tight">{formatNavDistance(progress.remainingM)}</span>
+                    <span className="truncate text-[17px] font-semibold text-white/70">{next.street ?? 'Bestemming'}</span>
+                  </div>
+                  <div className="mt-1.5 flex items-center gap-2">
+                    <span className="shrink-0 whitespace-nowrap rounded-lg bg-[#ff3b30] px-2.5 py-1 text-[26px] font-extrabold leading-none">{houseNo || `Stop ${next.sequence}`}</span>
+                    <span className="text-[19px] font-semibold">{side?.side === 'left' ? '← links' : side?.side === 'right' ? 'rechts →' : '↑ vooruit'}</span>
+                  </div>
+                </>
               ) : step && progress ? (
                 <>
                   <div className="text-[34px] font-bold leading-none tracking-tight">{formatNavDistance(progress.distToNextM)}</div>
@@ -343,7 +374,12 @@ export default function NavigatePage() {
           {!arrived && step?.lanes && step.lanes.length > 1 && progress && progress.distToNextM < 600 && (
             <LaneGuide lanes={step.lanes} className="border-t border-white/10 bg-black/30 py-1.5" />
           )}
-          {after && afterGap < 350 && !arrived && after.maneuver !== 'straight' && (
+          {finalApproach && progress && progress.remainingM < 150 && (
+            <div className="h-2 bg-white/10" aria-label="Afstand tot het adres">
+              <div className="h-full bg-[#ff3b30] transition-[width] duration-700" style={{ width: `${Math.round((1 - progress.remainingM / 150) * 100)}%` }} />
+            </div>
+          )}
+          {after && afterGap < 350 && !arrived && !finalApproach && after.maneuver !== 'straight' && (
             <div className="flex items-center gap-2 border-t border-white/10 bg-black/40 px-4 py-1.5 text-[15px] font-semibold text-white/85">
               Dan <ManeuverIcon kind={after.maneuver} junction={after.junction} size={24} /> <span className="truncate">{after.street ?? ''}</span>
             </div>

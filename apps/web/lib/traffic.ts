@@ -20,5 +20,5 @@ export async function addTrafficLayer(m: maplibregl.Map, beforeId: string, night
     maxzoom: 18,
     attribution: '© TomTom verkeer',
   });
-  m.addLayer({ id: 'traffic', type: 'raster', source: 'traffic', paint: { 'raster-opacity': 0.9 } }, m.getLayer(beforeId) ? beforeId : undefined);
+  m.addLayer({ id: 'traffic', type: 'raster', source: 'traffic', paint: { 'raster-opacity': 0.6 } }, m.getLayer(beforeId) ? beforeId : undefined);
 }
