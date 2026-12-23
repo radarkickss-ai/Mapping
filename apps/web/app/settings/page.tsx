@@ -51,11 +51,11 @@ export default function SettingsPage() {
           <div>
             <label className="label">Kaartweergave</label>
             <div className="grid grid-cols-3 gap-1 rounded-xl bg-white/5 p-1 text-sm">
-              {([['dark', 'Donker'], ['light', 'Licht'], ['auto', 'Automatisch']] as [MapTheme, string][]).map(([k, l]) => (
+              {([['auto', 'Automatisch'], ['light', 'Licht'], ['dark', 'Donker']] as [MapTheme, string][]).map(([k, l]) => (
                 <button key={k} onClick={() => setMapTheme(k)} className={`rounded-lg py-2 ${theme === k ? 'bg-neon-500 font-semibold text-ink-900' : 'text-white/60'}`}>{l}</button>
               ))}
             </div>
-            <p className="mt-1 text-xs text-white/40">Donker is prettig 's avonds. Automatisch: licht overdag, donker vanaf 18:00.</p>
+            <p className="mt-1 text-xs text-white/40">Automatisch: licht overdag, donker vanaf een kwartier na zonsondergang.</p>
           </div>
           <label className="flex items-center justify-between"><span>Gesproken instructies</span><input type="checkbox" className="h-5 w-5 accent-[#1ff28a]" checked={settings.voiceGuidance} onChange={(e) => update({ voiceGuidance: e.target.checked })} /></label>
           <label className="flex items-center justify-between"><span>Automatisch naar volgende stop</span><input type="checkbox" className="h-5 w-5 accent-[#1ff28a]" checked={settings.autoAdvance} onChange={(e) => update({ autoAdvance: e.target.checked })} /></label>
