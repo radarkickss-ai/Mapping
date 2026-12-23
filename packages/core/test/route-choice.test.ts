@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { destinationSide, MockRoutingProvider, osrmJunction, pickRoute, preferenceForMode, relativeAngle, TomTomTrafficProvider, tomtomManeuver, type FetchLike } from '../src';
+import { destinationSide, MockRoutingProvider, osrmJunction, pickRoute, preferenceForMode, relativeAngle, speedLimitAt, TomTomTrafficProvider, tomtomManeuver, type FetchLike } from '../src';
 
 describe('routekeuze', () => {
   const routes = [
@@ -120,5 +120,43 @@ describe('destinationSide', () => {
     const r = destinationSide(line, { lat: 52.35405, lng: 4.8950 });
     expect(r?.side).toBe('ahead');
     expect(r!.offsetM).toBeGreaterThan(4);
+  });
+});
+
+describe('TomTom maximumsnelheid', () => {
+  const route = {
+    summary: { lengthInMeters: 1000, travelTimeInSeconds: 100 },
+    legs: [{ points: [{ latitude: 52.37, longitude: 4.9 }, { latitude: 52.371, longitude: 4.9 }, { latitude: 52.372, longitude: 4.9 }] }],
+    sections: [
+      { sectionType: 'TRAVEL_MODE', startPointIndex: 0, endPointIndex: 2 },
+      { sectionType: 'SPEED_LIMIT', startPointIndex: 0, endPointIndex: 1, maxSpeedLimitInKmh: 30 },
+      { sectionType: 'SPEED_LIMIT', startPointIndex: 1, endPointIndex: 2, maxSpeedLimitInKmh: 50 },
+    ],
+    guidance: { instructions: [] },
+  };
+  it('leest limieten en vraagt ze op', async () => {
+    const urls: string[] = [];
+    const f: FetchLike = async (u) => {
+      urls.push(u);
+      return { ok: true, status: 200, json: async () => ({ routes: [route] }) } as Awaited<ReturnType<FetchLike>>;
+    };
+    const r = await new TomTomTrafficProvider('k', new MockRoutingProvider(), f).route([{ lat: 52.37, lng: 4.9 }, { lat: 52.372, lng: 4.9 }], { steps: true, prefer: 'shortest' });
+    expect(urls[0]).toContain('sectionType=speedLimit');
+    expect(r.speedLimits).toEqual([{ from: 0, to: 1, kmh: 30 }, { from: 1, to: 2, kmh: 50 }]);
+    expect(speedLimitAt(r.speedLimits, 0)).toBe(30);
+    expect(speedLimitAt(r.speedLimits, 1)).toBe(50);
+    expect(speedLimitAt(r.speedLimits, 5)).toBeUndefined();
+  });
+  it('valt terug zonder limieten bij status 400', async () => {
+    const urls: string[] = [];
+    const f: FetchLike = async (u) => {
+      urls.push(u);
+      const bad = u.includes('sectionType');
+      return { ok: !bad, status: bad ? 400 : 200, json: async () => ({ routes: [{ ...route, sections: [] }] }) } as Awaited<ReturnType<FetchLike>>;
+    };
+    const r = await new TomTomTrafficProvider('k', new MockRoutingProvider(), f).route([{ lat: 52.37, lng: 4.9 }, { lat: 52.372, lng: 4.9 }], { steps: true, prefer: 'shortest' });
+    expect(urls).toHaveLength(2);
+    expect(r.coordinates).toHaveLength(3);
+    expect(r.speedLimits).toBeUndefined();
   });
 });

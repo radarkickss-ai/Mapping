@@ -28,6 +28,21 @@ export interface RouteGeometry {
   trafficAware?: boolean;
   /** Vertraging door files op deze route (s), indien bekend. */
   trafficDelaySec?: number;
+  /** Maximumsnelheden langs de route: van/tot puntindex in `coordinates` (TomTom). */
+  speedLimits?: SpeedLimitSection[];
+}
+
+export interface SpeedLimitSection {
+  from: number;
+  to: number;
+  kmh: number;
+}
+
+/** Maximumsnelheid op een punt van de route (puntindex), of undefined als onbekend. */
+export function speedLimitAt(limits: SpeedLimitSection[] | undefined, pointIndex: number): number | undefined {
+  if (!limits) return undefined;
+  for (const l of limits) if (pointIndex >= l.from && pointIndex < l.to) return l.kmh;
+  return undefined;
 }
 
 /** Voorkeur voor de rit naar de volgende stop: snelste, kortste of slim (iets langzamer mag als het veel korter is). */
@@ -551,11 +566,20 @@ export class TomTomTrafficProvider implements RoutingProvider {
       departAt: 'now',
       language: 'nl-NL',
     });
-    if (opts.steps) params.set('instructionsType', 'text');
+    if (opts.steps) {
+      params.set('instructionsType', 'text');
+      params.append('sectionType', 'speedLimit');
+    }
     if (points.length === 2 && opts.prefer !== 'shortest') params.set('maxAlternatives', '2');
     if (opts.vehicle?.avoidTolls) params.append('avoid', 'tollRoads');
     if (opts.vehicle?.avoidHighways) params.append('avoid', 'motorways');
-    const res = await this.fetchFn(`https://api.tomtom.com/routing/1/calculateRoute/${locs}/json?${params}`);
+    const url = (q: URLSearchParams) => `https://api.tomtom.com/routing/1/calculateRoute/${locs}/json?${q}`;
+    let res = await this.fetchFn(url(params));
+    if (res.status === 400 && params.has('sectionType')) {
+      // Maximumsnelheden niet ondersteund voor deze sleutel/regio: zonder opnieuw proberen.
+      params.delete('sectionType');
+      res = await this.fetchFn(url(params));
+    }
     if (!res.ok) throw new RoutingError(`TomTom gaf status ${res.status}`);
     const body = await res.json();
     const routes = (body.routes ?? []) as TomTomRoute[];
@@ -570,6 +594,10 @@ export class TomTomTrafficProvider implements RoutingProvider {
       trafficAware: true,
       trafficDelaySec: r.summary.trafficDelayInSeconds ?? 0,
     };
+    const limits = (r.sections ?? [])
+      .filter((s) => s.sectionType === 'SPEED_LIMIT' && typeof s.maxSpeedLimitInKmh === 'number' && s.maxSpeedLimitInKmh > 0)
+      .map((s) => ({ from: s.startPointIndex, to: s.endPointIndex, kmh: Math.round(s.maxSpeedLimitInKmh!) }));
+    if (limits.length) out.speedLimits = limits;
     if (opts.steps) {
       const ins = r.guidance?.instructions ?? [];
       out.steps = ins.map((i, k) => ({
@@ -590,6 +618,7 @@ export class TomTomTrafficProvider implements RoutingProvider {
 interface TomTomRoute {
   summary: { lengthInMeters: number; travelTimeInSeconds: number; trafficDelayInSeconds?: number };
   legs?: { points?: { latitude: number; longitude: number }[] }[];
+  sections?: { sectionType: string; startPointIndex: number; endPointIndex: number; maxSpeedLimitInKmh?: number }[];
   guidance?: {
     instructions?: {
       routeOffsetInMeters: number;
