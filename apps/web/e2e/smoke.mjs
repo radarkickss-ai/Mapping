@@ -120,9 +120,8 @@ await step('11-adres-autocomplete', async () => {
 await step('12-kaart-snel-invoeren', async () => {
   // Hoofdscherm zoals Google Maps: adressen snel achter elkaar in de zoekbalk, daarna optimaliseren en starten.
   await page.goto(`${BASE}/`);
-  await page.getByRole('button', { name: /Nieuwe rit beginnen/ }).click().catch(() => {});
   page.once('dialog', (d) => d.accept());
-  await page.evaluate(() => {});
+  await page.getByRole('button', { name: /Nieuwe rit beginnen/ }).click({ timeout: 5000 }).catch(() => {});
   const search = page.getByRole('combobox').first();
   for (const a of ['Damrak 5, 1012 LG Amsterdam', 'Kerkstraat 12, 1017 GB Amsterdam', 'Overtoom 30, 1054 HA Amsterdam']) {
     await search.fill(a);

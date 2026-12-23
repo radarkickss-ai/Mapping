@@ -10,6 +10,7 @@ import { AddressAutocomplete } from '@/components/AddressAutocomplete';
 import { ErrorNote, PageHeader } from '@/components/ui';
 import { api } from '@/lib/api';
 import { MAX_SCAN_PHOTOS, scanImages, toJpegBase64 } from '@/lib/scan';
+import { getScanOrder } from '@/lib/theme';
 import { useStore } from '@/lib/store';
 
 type Tab = 'scan' | 'paste' | 'file' | 'single';
@@ -106,6 +107,7 @@ export default function NewRoutePage() {
       setScanProgress(null);
       if (!r.addresses.length) setError('Er zijn geen adressen gevonden op de foto. Maak een scherpere foto met de hele lijst in beeld.');
       add(r.addresses);
+      if (r.addresses.length) setKeepOrder(getScanOrder() === 'list');
       setUnreadable(r.unreadable);
       setPhotos([]);
     } catch (e) {
@@ -321,7 +323,7 @@ export default function NewRoutePage() {
                   </button>
                 ))}
                 <button onClick={() => setKeepOrder(true)} className={`rounded-xl border px-3 py-2 text-left text-sm ${keepOrder ? 'border-neon-500 bg-neon-500/10 text-neon-400' : 'border-white/10 text-white/70'}`}>
-                  Lijstvolgorde: niet optimaliseren, rijden zoals op de lijst
+                  Lijstvolgorde: rijden zoals op de lijst/scan (niet optimaliseren)
                 </button>
               </div>
             </div>

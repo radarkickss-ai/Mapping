@@ -110,6 +110,8 @@ export default function ImportScreen() {
       setScanProgress(null);
       if (!r.addresses.length) setError('Geen adressen gevonden. Maak een scherpere foto met de hele lijst in beeld.');
       add(r.addresses);
+      // Gescande lijst: standaard in scanvolgorde rijden (te wisselen naar Optimaliseren).
+      if (r.addresses.length) setKeepOrder(true);
       setUnreadable(r.unreadable);
     } catch (e) {
       setError((e as Error).message);

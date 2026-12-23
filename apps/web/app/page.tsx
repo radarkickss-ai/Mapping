@@ -13,7 +13,7 @@ import { openExternal } from '@/components/ExternalNav';
 import type { PlanMapProps } from '@/components/PlanMap';
 import { MAX_SCAN_PHOTOS, scanImages, toJpegBase64 } from '@/lib/scan';
 import { useRoute, useStore } from '@/lib/store';
-import { useMapTheme } from '@/lib/theme';
+import { getScanOrder, useMapTheme } from '@/lib/theme';
 
 const PlanMap = dynamic<PlanMapProps>(() => import('@/components/PlanMap'), { ssr: false, loading: () => <div className="absolute inset-0 bg-[#f2f2f7]" /> });
 
@@ -129,6 +129,8 @@ export default function MapHome() {
       if (!res.addresses.length) throw new Error('Geen adressen gevonden op de foto. Maak een scherpere foto met de hele lijst in beeld.');
       setWorking(`${res.addresses.length} adressen opzoeken…`);
       const r = ensureRoute();
+      // Nieuwe rit uit een scan: standaard in de volgorde van de rittenlijst (instelbaar).
+      if (!r.stops.length && getScanOrder() === 'list') await useStore.getState().setKeepOrder(r.id, true);
       const { failed } = await importAddresses(r.id, res.addresses);
       const extra = [failed ? `${failed} niet gevonden` : '', res.unreadable.length ? `${res.unreadable.length} regel(s) onleesbaar` : ''].filter(Boolean).join(', ');
       flash(`✓ ${res.addresses.length - failed} adressen van de foto${extra ? ` (${extra})` : ''}`);
