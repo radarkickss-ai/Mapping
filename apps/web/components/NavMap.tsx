@@ -3,6 +3,7 @@ import { relativeAngle, STATUS_COLORS, type Route } from '@swiftroute/core';
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { useEffect, useRef, useState } from 'react';
+import { brightenDarkRoads } from '@/lib/mapstyle';
 import { addTrafficLayer } from '@/lib/traffic';
 
 export interface NavPosition {
@@ -133,6 +134,7 @@ export default function NavMap({ route, leg, legLength, position, turn, follow, 
       for (const l of m.getStyle().layers ?? []) {
         if (/poi|aerodrome|airport/i.test(l.id) && l.type === 'symbol') m.setLayoutProperty(l.id, 'visibility', 'none');
       }
+      if (night) brightenDarkRoads(m);
       // Eén lijn met kleurverloop: gereden deel grijs, rest blauw. Het omslagpunt schuift elk beeldje mee met de pijl.
       m.addSource('leg', { type: 'geojson', data: empty, lineMetrics: true });
       const width = (a: number, b: number) => ['interpolate', ['linear'], ['zoom'], 12, a, 18, b] as unknown as number;
