@@ -110,7 +110,15 @@ export function createAppStore(deps: StoreDeps) {
           pendingSync: 0,
   
           setUser: (userId) => set({ userId }),
-          setRoutes: (routes) => set({ routes }),
+          // Lijstvolgorde van het toestel behouden als de server die (nog) niet kent.
+          setRoutes: (routes) =>
+            set((s) => ({
+              routes: routes.map((r) => {
+                if ('keepOrder' in r) return r;
+                const local = s.routes.find((x) => x.id === r.id);
+                return local?.keepOrder ? { ...r, keepOrder: true } : r;
+              }),
+            })),
           upsertRouteLocal: (route) => set((s) => ({ routes: s.routes.some((r) => r.id === route.id) ? s.routes.map((r) => (r.id === route.id ? route : r)) : [route, ...s.routes] })),
   
           newRoute: (input = {}) => {

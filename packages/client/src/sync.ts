@@ -15,7 +15,12 @@ export function makeSender(sb: SupabaseClient | null): { send: (m: Mutation) => 
       switch (m.type) {
         case 'route.upsert': {
           const route = (m.payload as { route: Route }).route;
-          const { error } = await sb.from('routes').upsert(routeToRow(route));
+          let { error } = await sb.from('routes').upsert(routeToRow(route));
+          // Database nog zonder kolom keep_order (migratie niet gedraaid): zonder die kolom opslaan; lijstvolgorde blijft op het toestel.
+          if (error && /keep_order/.test(error.message)) {
+            const { keep_order: _omit, ...row } = routeToRow(route);
+            ({ error } = await sb.from('routes').upsert(row));
+          }
           if (error) return { ok: false, retryable: !error.code?.startsWith('42'), error: error.message };
           if (route.stops) {
             if (route.stops.length) {

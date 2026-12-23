@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { ParsedAddress } from '@swiftroute/core';
 import { scanBatches, scanInBatches } from '../src/scan';
 
 const img = (n: number) => ({ mediaType: 'image/jpeg' as const, data: 'x'.repeat(n) });
@@ -17,8 +18,8 @@ describe('rittenlijst in groepjes scannen', () => {
       async (batch) => {
         await new Promise((res) => setTimeout(res, batch[0].data === '0' ? 5 : 1));
         return {
-          addresses: batch.map((b) => ({ raw: `Straat ${b.data}`, street: 'Straat', houseNumber: b.data, postalCode: '1012AB' }))
-            .concat(batch[0].data === '3' ? [{ raw: 'straat 0, 1012 AB', street: 'Straat', houseNumber: '0', postalCode: '1012AB' }] : []),
+          addresses: batch.map((b) => ({ raw: `Straat ${b.data}`, street: 'Straat', houseNumber: b.data, postalCode: '1012AB' }) as ParsedAddress)
+            .concat(batch[0].data === '3' ? [{ raw: 'straat 0, 1012 AB', street: 'Straat', houseNumber: '0', postalCode: '1012AB' } as ParsedAddress] : []),
           unreadable: batch[0].data === '6' ? ['vlek'] : [],
         };
       },

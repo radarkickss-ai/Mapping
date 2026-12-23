@@ -127,7 +127,7 @@ export function rowToRoute(r: Row, stops: Row[]): Route {
     userId: r.user_id,
     name: r.route_name,
     mode: r.optimization_mode,
-    keepOrder: r.keep_order ?? false,
+    ...(typeof r.keep_order === 'boolean' ? { keepOrder: r.keep_order } : {}),
     status: r.status,
     start: start ? { ...start, label: r.start_label ?? 'Start' } : undefined,
     end: end ? { ...end, label: r.end_label ?? 'Eind' } : undefined,
