@@ -249,3 +249,38 @@ export function significantSteps<T extends { maneuver?: string; distanceM: numbe
   });
   return out;
 }
+
+export interface DestinationSide {
+  side: 'left' | 'right' | 'ahead';
+  /** Afstand (m) van het eindpunt op de weg tot het adres (de "loopafstand" naar de deur). */
+  offsetM: number;
+}
+
+/**
+ * Aan welke kant van de weg ligt het adres? Kijkt naar de rijrichting op de laatste ±20 m van de route
+ * en de positie van het adres t.o.v. het eindpunt op de weg (zoals "bestemming aan je rechterkant").
+ */
+export function destinationSide(line: [number, number][], target: LatLng): DestinationSide | undefined {
+  if (line.length < 2) return undefined;
+  const end = line[line.length - 1];
+  // Punt ±20 m vóór het eind langs de route.
+  let i = line.length - 2;
+  let back = 0;
+  while (i > 0 && back < 20) {
+    back += haversineM({ lat: line[i][0], lng: line[i][1] }, { lat: line[i + 1][0], lng: line[i + 1][1] });
+    if (back >= 20) break;
+    i--;
+  }
+  const from = line[i];
+  const k = Math.cos((end[0] * Math.PI) / 180);
+  const m = 111_320;
+  const dx = (end[1] - from[1]) * k * m, dy = (end[0] - from[0]) * m;
+  const tx = (target.lng - end[1]) * k * m, ty = (target.lat - end[0]) * m;
+  const len = Math.hypot(dx, dy);
+  const offsetM = Math.hypot(tx, ty);
+  if (len < 1) return { side: 'ahead', offsetM };
+  // Kruisproduct: positief = links van de rijrichting.
+  const lateral = (dx * ty - dy * tx) / len;
+  if (Math.abs(lateral) < 4) return { side: 'ahead', offsetM };
+  return { side: lateral > 0 ? 'left' : 'right', offsetM };
+}

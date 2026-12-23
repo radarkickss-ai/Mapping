@@ -30,6 +30,10 @@ export interface NavMapProps {
   /** Toon de hele rit in één beeld (knop "overzicht"). */
   overview?: boolean;
   onUserMove?: () => void;
+  /** Bestemming (huidige stop): speld met huisnummer op het exacte adres. */
+  dest?: { lat: number; lng: number; label: string; stopId: string };
+  /** Resterende meters tot de bestemming: bij naderen inzoomen en de kaart rustiger maken. */
+  approachM?: number;
   night?: boolean;
   /** Ruimte die de balken boven/onder innemen (px). */
   insets?: { top: number; bottom: number };
@@ -84,7 +88,7 @@ function arrowHead(): { width: number; height: number; data: Uint8Array } {
  * gekanteld (3D), de bestuurder onderin beeld. Positie en camera worden elk beeldje (60 fps)
  * tussen GPS-metingen in geïnterpoleerd, zodat niets schokt.
  */
-export default function NavMap({ route, leg, legLength, position, turn, follow, overview, onUserMove, night, insets = { top: 140, bottom: 160 } }: NavMapProps) {
+export default function NavMap({ route, leg, legLength, position, turn, follow, overview, onUserMove, night, dest, approachM, insets = { top: 140, bottom: 160 } }: NavMapProps) {
   const el = useRef<HTMLDivElement>(null);
   const map = useRef<maplibregl.Map | null>(null);
   const puck = useRef<maplibregl.Marker | null>(null);
@@ -107,6 +111,9 @@ export default function NavMap({ route, leg, legLength, position, turn, follow, 
   const insetsRef = useRef(insets);
   const totalRef = useRef(legLength ?? 0);
   const lastFrac = useRef(-1);
+  const approachRef = useRef(approachM);
+  approachRef.current = approachM;
+  const destMarker = useRef<maplibregl.Marker | null>(null);
   insetsRef.current = insets;
   totalRef.current = legLength ?? 0;
 
@@ -131,6 +138,9 @@ export default function NavMap({ route, leg, legLength, position, turn, follow, 
       const width = (a: number, b: number) => ['interpolate', ['linear'], ['zoom'], 12, a, 18, b] as unknown as number;
       m.addLayer({ id: 'leg-casing', type: 'line', source: 'leg', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-width': width(7, 22), 'line-gradient': ['step', ['line-progress'], GRAY_DARK, 0.000001, BLUE_DARK] } });
       m.addLayer({ id: 'leg-line', type: 'line', source: 'leg', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-width': width(5, 16), 'line-gradient': ['step', ['line-progress'], GRAY, 0.000001, BLUE] } });
+      // Stippellijn van het eindpunt op de weg naar de deur.
+      m.addSource('dest-link', { type: 'geojson', data: empty });
+      m.addLayer({ id: 'dest-link', type: 'line', source: 'dest-link', layout: { 'line-cap': 'round' }, paint: { 'line-color': '#ffffff', 'line-width': 3, 'line-dasharray': [0.5, 2], 'line-opacity': 0.9 } });
       // Witte afslagpijl op de weg, zoals Apple Kaarten.
       m.addImage('sr-arrowhead', arrowHead());
       m.addSource('turn', { type: 'geojson', data: empty });
@@ -202,6 +212,7 @@ export default function NavMap({ route, leg, legLength, position, turn, follow, 
     stopMarkers.current = [];
     const open = (route?.stops ?? []).filter((s) => s.lat !== undefined && ['pending', 'en_route', 'retry'].includes(s.status));
     for (const s of open) {
+      if (s.id === dest?.stopId) continue;
       const d = document.createElement('div');
       const current = s.status === 'en_route';
       d.className = 'sr-marker';
@@ -209,7 +220,34 @@ export default function NavMap({ route, leg, legLength, position, turn, follow, 
       d.textContent = String(s.sequence);
       stopMarkers.current.push(new maplibregl.Marker({ element: d }).setLngLat([s.lng!, s.lat!]).addTo(m));
     }
-  }, [route, loaded]);
+  }, [route, loaded, dest?.stopId]);
+
+  // Bestemming: grote speld met huisnummer precies op het adres, plus stippellijn vanaf de weg.
+  useEffect(() => {
+    const m = map.current;
+    if (!m || !loaded) return;
+    destMarker.current?.remove();
+    destMarker.current = null;
+    const link = m.getSource('dest-link') as maplibregl.GeoJSONSource | undefined;
+    if (!dest) {
+      link?.setData(empty);
+      return;
+    }
+    const d = document.createElement('div');
+    d.className = 'sr-dest';
+    d.innerHTML = `<div class="sr-dest-label"></div><div class="sr-dest-pin"></div>`;
+    (d.firstChild as HTMLElement).textContent = dest.label;
+    destMarker.current = new maplibregl.Marker({ element: d, anchor: 'bottom' }).setLngLat([dest.lng, dest.lat]).addTo(m);
+    const end = leg?.[leg.length - 1];
+    link?.setData(end ? { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: [toLngLat(end), [dest.lng, dest.lat]] } } : empty);
+  }, [dest, leg, loaded]);
+
+  // Filekleuren weg op het laatste stuk: rustige kaart om het juiste huis te vinden.
+  useEffect(() => {
+    const m = map.current;
+    if (!m || !loaded || !m.getLayer('traffic')) return;
+    m.setLayoutProperty('traffic', 'visibility', approachM !== undefined && approachM < 400 ? 'none' : 'visible');
+  }, [approachM, loaded]);
 
   // Nieuwe GPS-meting: animeer van de getoonde positie naar de nieuwe, over de tijd tussen twee metingen.
   useEffect(() => {
@@ -261,7 +299,10 @@ export default function NavMap({ route, leg, legLength, position, turn, follow, 
         speed: a.to.speed,
       };
       a.shown = s;
-      a.zoom += (zoomFor(s.speed) - a.zoom) * 0.02;
+      // Laatste stuk naar het adres: inzoomen zodat je de huizen ziet.
+      const ap = approachRef.current;
+      const targetZoom = ap !== undefined && ap < 180 ? 18.5 : zoomFor(s.speed);
+      a.zoom += (targetZoom - a.zoom) * 0.02;
 
       if (!puck.current) {
         const d = document.createElement('div');
