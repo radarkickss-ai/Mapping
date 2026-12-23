@@ -22,6 +22,28 @@ const LABELS: Record<string, string> = {
   highway_name_motorway: '#dde1e8',
 };
 
+/** 3D-gebouwen in de nachtkaart (de dagkaart heeft ze al), zoals Apple Kaarten: helpt het juiste blok te herkennen. */
+export function addNightBuildings3d(m: maplibregl.Map, beforeId?: string) {
+  if (m.getLayer('building-3d') || !m.getSource('openmaptiles')) return;
+  m.addLayer(
+    {
+      id: 'building-3d',
+      type: 'fill-extrusion',
+      source: 'openmaptiles',
+      'source-layer': 'building',
+      minzoom: 14,
+      filter: ['!', ['has', 'hide_3d']],
+      paint: {
+        'fill-extrusion-base': ['get', 'render_min_height'],
+        'fill-extrusion-height': ['get', 'render_height'],
+        'fill-extrusion-color': '#2a2d33',
+        'fill-extrusion-opacity': 0.85,
+      },
+    },
+    beforeId,
+  );
+}
+
 export function brightenDarkRoads(m: maplibregl.Map) {
   for (const [id, color] of Object.entries(LINES)) if (m.getLayer(id)) m.setPaintProperty(id, 'line-color', color);
   for (const [id, color] of Object.entries(LABELS)) {

@@ -3,7 +3,7 @@ import { relativeAngle, STATUS_COLORS, type Route } from '@swiftroute/core';
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { useEffect, useRef, useState } from 'react';
-import { brightenDarkRoads } from '@/lib/mapstyle';
+import { addNightBuildings3d, brightenDarkRoads } from '@/lib/mapstyle';
 import { addTrafficLayer } from '@/lib/traffic';
 
 export interface NavPosition {
@@ -163,6 +163,7 @@ export default function NavMap({ route, leg, legLength, position, turn, follow, 
           'icon-ignore-placement': true,
         },
       });
+      if (night) addNightBuildings3d(m, 'leg-casing');
       void addTrafficLayer(m, 'leg-casing', night);
       setLoaded(true);
     });
