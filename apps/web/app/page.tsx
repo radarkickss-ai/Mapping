@@ -3,32 +3,31 @@ import {
   formatClock, formatDistance, formatDuration, FINAL_STATUSES, nextStop, parseAddressLine, routeProgress, splitAddressText,
   type LatLng, type ParsedAddress, type Route, type Stop,
 } from '@swiftroute/core';
-import {
-  Bot, Camera, ChevronUp, FileSpreadsheet, History, LayoutDashboard, Locate, Menu, Navigation, PackageCheck, Plus, RefreshCw, Settings, Sparkles, Trash2, User, X,
-} from 'lucide-react';
+import { Bot, Camera, ClipboardList, History, LayoutDashboard, Locate, Menu, Navigation, PackageCheck, Settings, X } from 'lucide-react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AddressAutocomplete } from '@/components/AddressAutocomplete';
-import { ExternalNavButtons } from '@/components/ExternalNav';
-import { Map } from '@/components/Map';
-import { StatusBadge } from '@/components/ui';
+import { openExternal } from '@/components/ExternalNav';
+import type { PlanMapProps } from '@/components/PlanMap';
+import { scanImages, toJpegBase64 } from '@/lib/scan';
 import { useRoute, useStore } from '@/lib/store';
 
+const PlanMap = dynamic<PlanMapProps>(() => import('@/components/PlanMap'), { ssr: false, loading: () => <div className="absolute inset-0 bg-[#f2f2f7]" /> });
+
 type Sheet = 'peek' | 'half' | 'full';
-const SHEET_HEIGHT: Record<Sheet, string> = { peek: '148px', half: '46dvh', full: '86dvh' };
+const SHEET_HEIGHT: Record<Sheet, string> = { peek: '190px', half: '50dvh', full: '88dvh' };
 
 const MENU = [
-  { href: '/dashboard', label: 'Dashboard & statistieken', icon: LayoutDashboard },
   { href: '/deliveries', label: 'Leveringen', icon: PackageCheck },
-  { href: '/routes/new', label: 'Lijst plakken, Excel of foto', icon: FileSpreadsheet },
-  { href: '/assistant', label: 'Smart Delivery AI', icon: Bot },
-  { href: '/history', label: 'Routegeschiedenis', icon: History },
+  { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
+  { href: '/history', label: 'Eerdere ritten', icon: History },
+  { href: '/assistant', label: 'Assistent', icon: Bot },
   { href: '/settings', label: 'Instellingen', icon: Settings },
-  { href: '/account', label: 'Account', icon: User },
 ];
 
-/** Moet de route (opnieuw) geoptimaliseerd worden? Bijv. na het toevoegen van adressen. */
+/** Moet de route (opnieuw) gepland worden? Bijv. na het toevoegen van adressen. */
 function needsOptimize(route?: Route): boolean {
   if (!route) return false;
   const open = route.stops.filter((s) => !FINAL_STATUSES.includes(s.status) && s.geocodeStatus !== 'failed');
@@ -36,9 +35,18 @@ function needsOptimize(route?: Route): boolean {
   return !route.metrics || open.some((s) => !s.eta);
 }
 
+const dot = (s: Stop) =>
+  s.geocodeStatus === 'failed' || ['not_home', 'refused', 'wrong_address'].includes(s.status)
+    ? 'bg-red-500'
+    : s.status === 'delivered'
+      ? 'bg-green-500'
+      : FINAL_STATUSES.includes(s.status)
+        ? 'bg-gray-400'
+        : 'bg-blue-600';
+
 /**
- * Hoofdscherm, opgezet zoals Google Maps / Waze: kaart over het hele scherm, zoekbalk bovenin
- * om adressen snel achter elkaar toe te voegen, en een onderpaneel met de stops en één grote actieknop.
+ * Hoofdscherm, licht en rustig zoals Apple Kaarten: kaart, één zoekbalk om adressen achter elkaar toe te voegen,
+ * en onderin één grote knop. Rittenlijst scannen kan direct vanaf hier.
  */
 export default function MapHome() {
   const router = useRouter();
@@ -51,13 +59,13 @@ export default function MapHome() {
   const [me, setMe] = useState<LatLng | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [working, setWorking] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | undefined>();
   const [focus, setFocus] = useState<{ lat: number; lng: number; key: string } | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const drag = useRef<{ y: number; h: number } | null>(null);
-  const sheetRef = useRef<HTMLDivElement>(null);
+  const drag = useRef<{ y: number } | null>(null);
+  const photoRef = useRef<HTMLInputElement>(null);
 
-  // Eigen positie (blauwe stip) — alleen opvragen, geen route aanpassen.
   useEffect(() => {
     if (!('geolocation' in navigator)) return;
     const id = navigator.geolocation.watchPosition((p) => setMe({ lat: p.coords.latitude, lng: p.coords.longitude }), () => {}, { enableHighAccuracy: false, maximumAge: 30000 });
@@ -67,10 +75,10 @@ export default function MapHome() {
   const flash = (msg: string) => {
     setToast(msg);
     clearTimeout(toastTimer.current);
-    toastTimer.current = setTimeout(() => setToast(null), 2200);
+    toastTimer.current = setTimeout(() => setToast(null), 2500);
   };
 
-  /** Actieve route, of een nieuwe als er nog geen is (of de vorige klaar is). Start = huidige positie. */
+  /** Actieve rit, of een nieuwe als er nog geen is (of de vorige klaar is). Start = huidige positie. */
   const ensureRoute = useCallback((): Route => {
     const current = useStore.getState().routes.find((r) => r.id === useStore.getState().activeRouteId);
     if (current && !['completed', 'archived'].includes(current.status)) return current;
@@ -86,8 +94,8 @@ export default function MapHome() {
     try {
       await addStopToRoute(r.id, a);
       const added = useStore.getState().routes.find((x) => x.id === r.id)?.stops.at(-1);
-      if (added?.geocodeStatus === 'failed') setError(`"${label}" niet gevonden — kies een suggestie of controleer het adres.`);
-      else flash(`✓ ${label} toegevoegd`);
+      if (added?.geocodeStatus === 'failed') setError(`"${label}" niet gevonden. Kies een suggestie of controleer het adres.`);
+      else flash(`✓ ${label}`);
     } catch (e) {
       setError((e as Error).message);
     }
@@ -106,12 +114,27 @@ export default function MapHome() {
     }
   };
 
-  const run = async (fn: () => Promise<void>) => {
+  /** Foto('s) van de papieren rittenlijst → adressen direct in de rit. */
+  const scanPhotos = async (files: FileList) => {
     setError(null);
+    setWorking('Rittenlijst lezen…');
     try {
-      await fn();
+      const images = await Promise.all(Array.from(files).slice(0, 6).map(async (f) => {
+        const { mediaType, data } = await toJpegBase64(f);
+        return { mediaType, data };
+      }));
+      const res = await scanImages(images);
+      if (!res.addresses.length) throw new Error('Geen adressen gevonden op de foto. Maak een scherpere foto met de hele lijst in beeld.');
+      setWorking(`${res.addresses.length} adressen opzoeken…`);
+      const r = ensureRoute();
+      const { failed } = await importAddresses(r.id, res.addresses);
+      const extra = [failed ? `${failed} niet gevonden` : '', res.unreadable.length ? `${res.unreadable.length} regel(s) onleesbaar` : ''].filter(Boolean).join(', ');
+      flash(`✓ ${res.addresses.length - failed} adressen van de foto${extra ? ` (${extra})` : ''}`);
+      setSheet('half');
     } catch (e) {
       setError((e as Error).message);
+    } finally {
+      setWorking(null);
     }
   };
 
@@ -122,14 +145,28 @@ export default function MapHome() {
   const next = route ? nextStop(route) : undefined;
   const p = route ? routeProgress(route) : undefined;
   const selectedStop = stops.find((s) => s.id === selected);
+  const status = working ?? busy;
+
+  /** Eén knop: plannen (als dat nodig is) en meteen navigeren. */
+  const planAndGo = async () => {
+    if (!route) return;
+    setError(null);
+    try {
+      if (stale) await optimize(route.id, route.mode);
+      const r = useStore.getState().routes.find((x) => x.id === route.id);
+      if (r && nextStop(r)) router.push('/navigate');
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+
   const onSelectStop = useCallback((s: Stop) => {
     setSelected(s.id);
     setSheet((x) => (x === 'peek' ? 'half' : x));
   }, []);
 
-  // Onderpaneel slepen (zoals Google Maps): omhoog = meer stops, omlaag = meer kaart.
   const onPointerDown = (e: React.PointerEvent) => {
-    drag.current = { y: e.clientY, h: sheetRef.current?.getBoundingClientRect().height ?? 0 };
+    drag.current = { y: e.clientY };
     (e.target as HTMLElement).setPointerCapture(e.pointerId);
   };
   const onPointerUp = (e: React.PointerEvent) => {
@@ -142,47 +179,46 @@ export default function MapHome() {
     setSheet(order[Math.max(0, Math.min(2, i + (dy < 0 ? 1 : -1) * (Math.abs(dy) > 220 ? 2 : 1)))]);
   };
 
+  const mainLabel = !stops.length ? '' : stale ? 'Plan en start rit' : p && p.delivered + p.failed > 0 ? 'Verder rijden' : 'Start rit';
+
   return (
-    <div className="sr-map-home fixed inset-0 overflow-hidden bg-ink-900" style={{ ['--sheet-h' as string]: SHEET_HEIGHT[sheet] }}>
-      <Map
-        route={route}
-        me={me}
-        selectedStopId={selected}
-        onSelectStop={onSelectStop}
-        focus={focus}
-        padding={{ top: 80, bottom: 160 }}
-        className="absolute inset-0 h-full w-full"
-      />
+    <div className="fixed inset-0 overflow-hidden bg-[#f2f2f7] text-gray-900">
+      <PlanMap route={route} me={me} selectedStopId={selected} onSelectStop={onSelectStop} focus={focus} padding={{ top: 90, bottom: 200 }} />
 
       {/* Zoekbalk */}
-      <div className="absolute inset-x-3 top-[max(12px,env(safe-area-inset-top))] z-[1000] mx-auto max-w-xl space-y-2 lg:left-4 lg:right-auto lg:w-[420px]">
+      <div className="absolute inset-x-3 top-[max(12px,env(safe-area-inset-top))] z-20 mx-auto max-w-xl space-y-2 lg:left-4 lg:right-auto lg:w-[420px]">
         <AddressAutocomplete
           floating
+          light
           near={near}
-          placeholder={stops.length ? 'Volgend adres toevoegen…' : 'Adres toevoegen…'}
+          placeholder={stops.length ? 'Volgend adres…' : 'Typ een adres…'}
           onSelect={addOne}
           onPasteLines={addMany}
           leading={
-            <button type="button" onClick={() => setMenu(true)} className="pl-3 text-white/70" aria-label="Menu">
+            <button type="button" onClick={() => setMenu(true)} className="pl-3.5 text-gray-500" aria-label="Menu">
               <Menu size={22} />
             </button>
           }
         />
-        {busy && <div className="w-fit rounded-full border border-neon-500/30 bg-navy-900/95 px-3 py-1.5 text-sm text-neon-400 shadow-lg"><span className="mr-2 inline-block h-2 w-2 animate-pulse rounded-full bg-neon-400" />{busy}</div>}
-        {toast && <div className="w-fit rounded-full bg-neon-500 px-3 py-1.5 text-sm font-semibold text-ink-900 shadow-lg">{toast}</div>}
+        {status && (
+          <div className="flex w-fit items-center gap-2 rounded-full bg-white px-3.5 py-2 text-sm font-medium text-blue-700 shadow-md">
+            <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-blue-200 border-t-blue-600" />
+            {status}
+          </div>
+        )}
+        {toast && <div className="w-fit rounded-full bg-green-600 px-3.5 py-2 text-sm font-semibold text-white shadow-md">{toast}</div>}
         {error && (
-          <div className="flex items-start gap-2 rounded-xl border border-red-500/30 bg-red-950/90 px-3 py-2 text-sm text-red-200">
+          <div className="flex items-start gap-2 rounded-2xl bg-white px-3.5 py-2.5 text-sm text-red-700 shadow-md">
             <span className="flex-1">{error}</span>
-            <button onClick={() => setError(null)} aria-label="Sluiten"><X size={16} /></button>
+            <button onClick={() => setError(null)} className="text-gray-400" aria-label="Sluiten"><X size={16} /></button>
           </div>
         )}
       </div>
 
-      {/* Naar mijn locatie */}
       {me && (
         <button
           onClick={() => setFocus({ ...me, key: String(Date.now()) })}
-          className="absolute right-3 z-[900] rounded-full border border-white/10 bg-navy-900/95 p-3 text-white shadow-xl transition-all lg:bottom-6"
+          className="absolute right-3 z-10 rounded-full bg-white p-3 text-blue-600 shadow-md transition-all lg:bottom-6"
           style={{ bottom: `calc(${SHEET_HEIGHT[sheet]} + 12px)` }}
           aria-label="Mijn locatie"
         >
@@ -190,69 +226,53 @@ export default function MapHome() {
         </button>
       )}
 
+      <input ref={photoRef} type="file" accept="image/*" capture="environment" multiple className="hidden" onChange={(e) => { if (e.target.files?.length) void scanPhotos(e.target.files); e.target.value = ''; }} />
+
       {/* Onderpaneel (mobiel) / zijpaneel (desktop) */}
       <div
-        ref={sheetRef}
-        className="absolute inset-x-0 bottom-0 z-[950] flex flex-col rounded-t-3xl border-t border-white/10 bg-navy-950/97 shadow-[0_-12px_40px_rgba(0,0,0,0.5)] backdrop-blur transition-[height] duration-200 lg:bottom-4 lg:left-4 lg:right-auto lg:top-24 lg:!h-auto lg:w-[420px] lg:rounded-3xl lg:border"
+        className="absolute inset-x-0 bottom-0 z-10 flex flex-col rounded-t-[28px] bg-white shadow-[0_-6px_30px_rgba(0,0,0,0.12)] transition-[height] duration-200 lg:bottom-4 lg:left-4 lg:right-auto lg:top-24 lg:!h-auto lg:w-[420px] lg:rounded-[28px]"
         style={{ height: SHEET_HEIGHT[sheet] }}
       >
-        <div className="cursor-grab touch-none px-4 pb-2 pt-2 lg:cursor-default" onPointerDown={onPointerDown} onPointerUp={onPointerUp}>
-          <div className="mx-auto mb-2 h-1.5 w-10 rounded-full bg-white/20 lg:hidden" />
-          <div className="flex items-center gap-3">
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-lg font-bold">
-                {stops.length ? `${openStops.length} stop${openStops.length === 1 ? '' : 's'}` : 'Nog geen adressen'}
-                {p && p.delivered > 0 && <span className="ml-2 text-sm font-medium text-neon-400">{p.delivered} afgeleverd</span>}
-              </div>
-              <div className="truncate text-sm text-white/50">
-                {!stops.length
-                  ? 'Typ een adres hierboven — of plak een hele lijst.'
-                  : route?.metrics && !stale
-                    ? `${formatDistance(route.metrics.totalDistanceM)} · ${formatDuration(route.metrics.totalDurationSec)} · klaar ±${formatClock(route.metrics.endTime)}`
-                    : 'Volgorde nog niet geoptimaliseerd'}
-              </div>
-            </div>
-            <ChevronUp size={20} className={`text-white/40 transition lg:hidden ${sheet === 'full' ? 'rotate-180' : ''}`} />
+        <div className="cursor-grab touch-none px-5 pb-3 pt-2 lg:cursor-default" onPointerDown={onPointerDown} onPointerUp={onPointerUp}>
+          <div className="mx-auto mb-3 h-1.5 w-10 rounded-full bg-gray-300 lg:hidden" />
+          <div className="text-[22px] font-bold leading-tight">
+            {!stops.length ? 'Waar bezorg je vandaag?' : `${openStops.length} ${openStops.length === 1 ? 'stop' : 'stops'}`}
+            {p && p.delivered > 0 && <span className="ml-2 text-base font-semibold text-green-600">{p.delivered} afgeleverd</span>}
+          </div>
+          <div className="mt-0.5 truncate text-[15px] text-gray-500">
+            {!stops.length
+              ? 'Typ adressen hierboven, of scan je rittenlijst.'
+              : route?.metrics && !stale
+                ? `${formatDuration(route.metrics.totalDurationSec)} · ${formatDistance(route.metrics.totalDistanceM)} · klaar ± ${formatClock(route.metrics.endTime)}`
+                : 'Nog niet gepland'}
           </div>
         </div>
 
-        {/* Grote actieknop */}
-        {stops.length > 0 && (
-          <div className="flex gap-2 px-4 pb-3">
-            {stale ? (
-              <button className="btn-primary flex-1 py-3.5 text-base" disabled={!!busy} onClick={() => run(() => optimize(route!.id, route!.mode))}>
-                <Sparkles size={20} /> {busy ? 'Bezig…' : `Optimaliseer route (${openStops.length})`}
-              </button>
-            ) : next ? (
-              <>
-                <button className="btn-primary flex-1 py-3.5 text-base" onClick={() => router.push('/navigate')}>
-                  <Navigation size={20} /> Start
-                </button>
-                <Link href="/deliveries" className="btn-secondary px-4" aria-label="Leveringen"><PackageCheck size={20} /></Link>
-                <button className="btn-secondary px-4" disabled={!!busy} onClick={() => run(() => useStore.getState().reoptimize(route!.id, me ?? undefined))} aria-label="Herbereken">
-                  <RefreshCw size={20} />
-                </button>
-              </>
-            ) : (
-              <div className="flex-1 rounded-xl bg-neon-500/10 py-3 text-center font-semibold text-neon-400">🎉 Alle stops afgehandeld</div>
-            )}
-          </div>
-        )}
-
-        <div className="flex-1 overflow-y-auto overscroll-contain px-2 pb-[env(safe-area-inset-bottom)]">
-          {failed.length > 0 && (
-            <div className="mx-2 mb-2 rounded-xl bg-amber-500/10 px-3 py-2 text-sm text-amber-200">
-              {failed.length} adres(sen) niet gevonden — tik erop om te verbeteren.
-            </div>
+        <div className="px-4 pb-3">
+          {!stops.length ? (
+            <button className="flex w-full items-center justify-center gap-2 rounded-2xl bg-blue-600 py-4 text-[17px] font-semibold text-white active:bg-blue-700 disabled:opacity-60" disabled={!!status} onClick={() => photoRef.current?.click()}>
+              <Camera size={22} /> Scan rittenlijst
+            </button>
+          ) : next || stale ? (
+            <button className="flex w-full items-center justify-center gap-2 rounded-2xl bg-blue-600 py-4 text-[17px] font-semibold text-white active:bg-blue-700 disabled:opacity-60" disabled={!!status} onClick={planAndGo}>
+              <Navigation size={22} /> {status ? 'Bezig…' : mainLabel}
+            </button>
+          ) : (
+            <div className="rounded-2xl bg-green-50 py-4 text-center text-[17px] font-semibold text-green-700">🎉 Alle stops gedaan</div>
           )}
+        </div>
+
+        <div className="flex-1 overflow-y-auto overscroll-contain pb-[env(safe-area-inset-bottom)]">
+          {failed.length > 0 && <div className="mx-4 mb-2 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{failed.length} adres(sen) niet gevonden. Tik erop om te verbeteren.</div>}
+
           {selectedStop && (
-            <div className="mx-2 mb-2 space-y-2 rounded-2xl border border-white/10 bg-white/5 p-3">
+            <div className="mx-4 mb-3 space-y-3 rounded-2xl bg-gray-50 p-3.5">
               <div className="flex items-start gap-2">
                 <div className="min-w-0 flex-1">
-                  <div className="text-xs text-white/40">Stop #{selectedStop.sequence}{selectedStop.eta ? ` · ETA ${formatClock(selectedStop.eta)}` : ''}</div>
+                  <div className="text-xs text-gray-500">Stop {selectedStop.sequence}{selectedStop.eta ? ` · aankomst ${formatClock(selectedStop.eta)}` : ''}</div>
                   <div className="font-semibold">{selectedStop.formattedAddress ?? selectedStop.rawAddress}</div>
                 </div>
-                <button onClick={() => setSelected(undefined)} className="text-white/40" aria-label="Sluiten"><X size={18} /></button>
+                <button onClick={() => setSelected(undefined)} className="text-gray-400" aria-label="Sluiten"><X size={18} /></button>
               </div>
               {selectedStop.geocodeStatus === 'failed' ? (
                 <AddressAutocomplete
@@ -261,74 +281,83 @@ export default function MapHome() {
                   near={near}
                   placeholder="Verbeter het adres…"
                   submitLabel="Zoek"
-                  onSelect={(a) => run(() => useStore.getState().regeocodeStop(route!.id, selectedStop.id, { ...a, notes: selectedStop.notes }))}
+                  onSelect={(a) => void useStore.getState().regeocodeStop(route!.id, selectedStop.id, { ...a, notes: selectedStop.notes }).catch((e) => setError((e as Error).message))}
                 />
               ) : (
-                <div className="flex flex-wrap gap-2">
-                  {selectedStop.lat !== undefined && <ExternalNavButtons dest={{ lat: selectedStop.lat, lng: selectedStop.lng! }} compact />}
-                </div>
+                selectedStop.lat !== undefined && (
+                  <div className="flex gap-2">
+                    <button className="flex-1 rounded-xl bg-white py-2.5 text-sm font-medium shadow-sm" onClick={() => openExternal('apple', { lat: selectedStop.lat!, lng: selectedStop.lng! })}>Apple Kaarten</button>
+                    <button className="flex-1 rounded-xl bg-white py-2.5 text-sm font-medium shadow-sm" onClick={() => openExternal('google', { lat: selectedStop.lat!, lng: selectedStop.lng! })}>Google Maps</button>
+                    <button className="rounded-xl bg-white px-3 py-2.5 text-sm font-medium text-red-600 shadow-sm" onClick={() => { void deleteStop(route!.id, selectedStop.id); setSelected(undefined); }}>Verwijder</button>
+                  </div>
+                )
               )}
             </div>
           )}
-          <ul>
+
+          <ul className="divide-y divide-gray-100">
             {stops.map((s) => (
-              <li key={s.id} className={`flex items-center gap-3 rounded-xl px-2 py-2.5 ${s.id === selected ? 'bg-white/5' : ''}`}>
+              <li key={s.id} className="flex items-center gap-3 px-4">
                 <button
-                  className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                  className="flex min-w-0 flex-1 items-center gap-3 py-3 text-left"
                   onClick={() => {
                     setSelected(s.id);
                     if (s.lat !== undefined) setFocus({ lat: s.lat, lng: s.lng!, key: `${s.id}:${Date.now()}` });
                   }}
                 >
-                  <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-bold ${s.geocodeStatus === 'failed' ? 'bg-red-500/20 text-red-300' : s.status === 'delivered' ? 'bg-neon-500/20 text-neon-400' : 'bg-white/10'}`}>
-                    {s.geocodeStatus === 'failed' ? '!' : s.geocodeStatus === 'pending' ? <span className="h-3 w-3 animate-spin rounded-full border-2 border-white/30 border-t-neon-400" /> : s.sequence}
+                  <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-bold text-white ${dot(s)}`}>
+                    {s.geocodeStatus === 'failed' ? '!' : s.geocodeStatus === 'pending' ? <span className="h-3 w-3 animate-spin rounded-full border-2 border-white/40 border-t-white" /> : s.sequence}
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate">{s.formattedAddress ?? s.rawAddress}</span>
-                    <span className="flex items-center gap-2 text-xs text-white/40">
-                      {s.status !== 'pending' && <StatusBadge status={s.status} />}
-                      {s.eta && !FINAL_STATUSES.includes(s.status) && `ETA ${formatClock(s.eta)}`}
-                      {s.notes && `📝 ${s.notes}`}
+                    <span className={`block truncate text-[16px] ${FINAL_STATUSES.includes(s.status) ? 'text-gray-400 line-through' : ''}`}>{s.formattedAddress ?? s.rawAddress}</span>
+                    <span className="block truncate text-[13px] text-gray-500">
+                      {s.geocodeStatus === 'failed' ? 'Niet gevonden, tik om te verbeteren' : s.eta && !FINAL_STATUSES.includes(s.status) ? `Aankomst ${formatClock(s.eta)}` : ''}
+                      {s.notes ? ` · ${s.notes}` : ''}
                     </span>
                   </span>
                 </button>
-                <button onClick={() => deleteStop(route!.id, s.id)} className="p-1 text-white/25 hover:text-red-300" aria-label={`Verwijder ${s.formattedAddress ?? s.rawAddress}`}>
-                  <Trash2 size={16} />
+                <button onClick={() => deleteStop(route!.id, s.id)} className="p-2 text-gray-300 hover:text-red-500" aria-label={`Verwijder ${s.formattedAddress ?? s.rawAddress}`}>
+                  <X size={18} />
                 </button>
               </li>
             ))}
           </ul>
-          <div className="grid grid-cols-2 gap-2 p-2">
-            <Link href="/routes/new" className="btn-secondary py-2.5 text-sm"><FileSpreadsheet size={16} /> Lijst / Excel</Link>
-            <Link href="/routes/new?tab=scan" className="btn-secondary py-2.5 text-sm"><Camera size={16} /> Foto scannen</Link>
-          </div>
-          {route && stops.length > 0 && (
-            <div className="p-2 pb-6">
+
+          <div className="space-y-1 px-4 py-3">
+            {stops.length > 0 && (
+              <button className="flex w-full items-center gap-3 rounded-xl px-1 py-2.5 text-[16px] text-blue-600" disabled={!!status} onClick={() => photoRef.current?.click()}>
+                <Camera size={20} /> Rittenlijst scannen
+              </button>
+            )}
+            <Link href="/routes/new" className="flex w-full items-center gap-3 rounded-xl px-1 py-2.5 text-[16px] text-blue-600">
+              <ClipboardList size={20} /> Lijst plakken of Excel
+            </Link>
+            {route && stops.length > 0 && (
               <button
-                className="w-full py-2 text-center text-xs text-white/40 underline"
+                className="w-full py-3 text-center text-sm text-gray-400"
                 onClick={() => {
-                  if (confirm('Nieuwe, lege route beginnen? De huidige blijft bewaard in de geschiedenis.')) setActive(undefined);
+                  if (confirm('Nieuwe, lege rit beginnen? De huidige blijft bewaard bij eerdere ritten.')) setActive(undefined);
                 }}
               >
-                <Plus size={12} className="mr-1 inline" /> Nieuwe route beginnen
+                Nieuwe rit beginnen
               </button>
-            </div>
-          )}
+            )}
+          </div>
         </div>
       </div>
 
       {/* Menu */}
       {menu && (
-        <div className="fixed inset-0 z-[1200] flex" onClick={() => setMenu(false)}>
-          <nav className="h-full w-72 bg-navy-950 p-5 pt-[max(20px,env(safe-area-inset-top))] shadow-2xl" onClick={(e) => e.stopPropagation()}>
-            <div className="mb-6 text-xl font-extrabold">SwiftRoute <span className="text-neon-400">AI</span></div>
+        <div className="fixed inset-0 z-50 flex" onClick={() => setMenu(false)}>
+          <nav className="h-full w-72 bg-white p-5 pt-[max(20px,env(safe-area-inset-top))] shadow-2xl" onClick={(e) => e.stopPropagation()}>
+            <div className="mb-6 text-xl font-bold">SwiftRoute</div>
             {MENU.map(({ href, label, icon: Icon }) => (
-              <Link key={href} href={href} className="flex items-center gap-3 rounded-xl px-3 py-3 text-white/80 hover:bg-white/5">
-                <Icon size={20} /> {label}
+              <Link key={href} href={href} className="flex items-center gap-3 rounded-xl px-3 py-3 text-[16px] text-gray-800 hover:bg-gray-50">
+                <Icon size={20} className="text-gray-500" /> {label}
               </Link>
             ))}
           </nav>
-          <div className="flex-1 bg-black/50" />
+          <div className="flex-1 bg-black/30" />
         </div>
       )}
     </div>

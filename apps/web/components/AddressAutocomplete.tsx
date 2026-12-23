@@ -36,6 +36,8 @@ interface Props {
   leading?: React.ReactNode;
   /** Zwevende stijl zoals de zoekbalk van Google Maps. */
   floating?: boolean;
+  /** Lichte stijl (wit), voor het lichte hoofdscherm. */
+  light?: boolean;
 }
 
 /**
@@ -43,7 +45,7 @@ interface Props {
  * Je hoeft geen volledig adres in te vullen: "damrak 1" of "kerkstr 10 haarl" is genoeg.
  * Suggesties in de buurt van je startlocatie/positie komen eerst.
  */
-export function AddressAutocomplete({ onSelect, near, placeholder = 'Zoek een adres…', className, defaultValue = '', autoFocus, submitLabel, clearOnSelect = true, onPasteLines, leading, floating }: Props) {
+export function AddressAutocomplete({ onSelect, near, placeholder = 'Zoek een adres…', className, defaultValue = '', autoFocus, submitLabel, clearOnSelect = true, onPasteLines, leading, floating, light }: Props) {
   const [text, setText] = useState(defaultValue);
   const [items, setItems] = useState<AddressSuggestion[]>([]);
   const [open, setOpen] = useState(false);
@@ -140,12 +142,12 @@ export function AddressAutocomplete({ onSelect, near, placeholder = 'Zoek een ad
           else submitFreeText();
         }}
       >
-        <div className={`relative flex flex-1 items-center ${floating ? 'rounded-2xl border border-white/10 bg-navy-900/95 shadow-2xl backdrop-blur' : ''}`}>
+        <div className={`relative flex flex-1 items-center ${floating ? (light ? 'rounded-2xl bg-white text-gray-900 shadow-[0_4px_20px_rgba(0,0,0,0.15)]' : 'rounded-2xl border border-white/10 bg-navy-900/95 shadow-2xl backdrop-blur') : ''}`}>
           {leading}
           <input
             ref={inputRef}
             enterKeyHint="done"
-            className={floating ? 'w-full bg-transparent px-3 py-3.5 text-base text-white outline-none placeholder:text-white/40' : 'input pr-24'}
+            className={floating ? `w-full bg-transparent px-3 py-3.5 text-[17px] outline-none ${light ? 'text-gray-900 placeholder:text-gray-400' : 'text-white placeholder:text-white/40'}` : 'input pr-24'}
             value={text}
             autoFocus={autoFocus}
             placeholder={placeholder}
@@ -178,12 +180,12 @@ export function AddressAutocomplete({ onSelect, near, placeholder = 'Zoek een ad
               } else if (e.key === 'Escape') setOpen(false);
             }}
           />
-          {cityHint && <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs text-white/40">{cityHint}</span>}
+          {cityHint && <span className={`pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs ${light ? 'text-gray-400' : 'text-white/40'}`}>{cityHint}</span>}
         </div>
         {submitLabel && <button className="btn-primary px-3">{submitLabel}</button>}
       </form>
       {open && (items.length > 0 || loading || error) && text.trim().length >= 3 && (
-        <ul id={listId} role="listbox" className="absolute z-[1100] mt-1 max-h-[50vh] w-full overflow-y-auto rounded-xl border border-white/10 bg-navy-900 shadow-2xl">
+        <ul id={listId} role="listbox" className={`absolute z-[1100] mt-1 max-h-[50vh] w-full overflow-y-auto rounded-2xl shadow-2xl ${light ? 'bg-white text-gray-900' : 'border border-white/10 bg-navy-900'}`}>
           {items.map((s, i) => (
             <li
               key={s.id}
@@ -194,16 +196,16 @@ export function AddressAutocomplete({ onSelect, near, placeholder = 'Zoek een ad
                 void choose(s);
               }}
               onMouseEnter={() => setActive(i)}
-              className={`flex cursor-pointer items-center gap-2 px-3 py-2.5 text-sm ${i === active ? 'bg-neon-500/10 text-neon-400' : 'text-white/80'}`}
+              className={`flex cursor-pointer items-center gap-2 px-3 py-2.5 text-sm ${light ? (i === active ? 'bg-blue-50 text-blue-700' : 'text-gray-800') : i === active ? 'bg-neon-500/10 text-neon-400' : 'text-white/80'}`}
             >
               {s.kind === 'street' ? <RouteIcon size={15} className="shrink-0 opacity-60" /> : <MapPin size={15} className="shrink-0 opacity-60" />}
               <span className="truncate">{s.label}</span>
-              {s.kind === 'street' && <span className="ml-auto shrink-0 text-xs text-white/40">+ huisnummer</span>}
+              {s.kind === 'street' && <span className={`ml-auto shrink-0 text-xs ${light ? 'text-gray-400' : 'text-white/40'}`}>+ huisnummer</span>}
             </li>
           ))}
-          {loading && !items.length && <li className="px-3 py-2.5 text-sm text-white/40">Zoeken…</li>}
+          {loading && !items.length && <li className={`px-3 py-2.5 text-sm ${light ? 'text-gray-500' : 'text-white/40'}`}>Zoeken…</li>}
           {error && <li className="px-3 py-2.5 text-sm text-red-300">{error}</li>}
-          {!loading && !error && !items.length && <li className="px-3 py-2.5 text-sm text-white/40">Geen suggesties — druk op Enter om toch toe te voegen.</li>}
+          {!loading && !error && !items.length && <li className={`px-3 py-2.5 text-sm ${light ? 'text-gray-500' : 'text-white/40'}`}>Geen suggesties — druk op Enter om toch toe te voegen.</li>}
         </ul>
       )}
     </div>
