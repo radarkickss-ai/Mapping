@@ -1,6 +1,6 @@
 'use client';
 import {
-  announcementStage, buildRouteIndex, destinationSide, formatClock, formatDuration, formatNavDistance, haversineM, maneuverText, navProgress, nextStop, preferenceForMode, routeProgress,
+  announcementStage, buildRouteIndex, destinationSide, formatClock, formatDuration, formatNavDistance, haversineM, maneuverText, navProgress, nextStop, preferenceForMode, remainingStops, routeProgress,
   significantSteps, sliceRoute, stepPositions, type NavStep, type RouteIndex,
 } from '@swiftroute/core';
 import { Check, ExternalLink, List, LocateFixed, Volume2, VolumeX, X } from 'lucide-react';
@@ -69,6 +69,15 @@ export default function NavigatePage() {
   const lastBearing = useRef(0);
 
   const next = route ? nextStop(route) : undefined;
+  // Stops na de huidige (voor "Daarna" en de eindtijd van de rit).
+  const later = useMemo(() => (route && next ? remainingStops(route).filter((s) => s.id !== next.id && s.geocodeStatus !== 'failed') : []), [route, next]);
+
+  // Kaart verschoven? Na 8 s vanzelf terug naar volgen, zoals Google Maps.
+  useEffect(() => {
+    if (follow || overview) return;
+    const id = setTimeout(() => setFollow(true), 8000);
+    return () => clearTimeout(id);
+  }, [follow, overview]);
 
   // Scherm aan houden (Screen Wake Lock).
   useEffect(() => {
@@ -310,6 +319,9 @@ export default function NavigatePage() {
   const remainingM = progress?.remainingM ?? leg?.distanceM;
   const remainingSec = leg && remainingM !== undefined && leg.distanceM > 0 ? leg.durationSec * (remainingM / leg.distanceM) : undefined;
   const eta = remainingSec !== undefined ? new Date(Date.now() + remainingSec * 1000) : next.eta ? new Date(next.eta) : undefined;
+  // Eindtijd rit: geplande aankomst laatste stop, verschoven met hoe ver je nu voor/achter loopt.
+  const lastEta = later.length ? later[later.length - 1].eta : undefined;
+  const finishAt = lastEta && eta && next.eta ? new Date(new Date(lastEta).getTime() + (eta.getTime() - new Date(next.eta).getTime())) : lastEta ? new Date(lastEta) : undefined;
   const speedKmh = fix?.speed != null && fix.speed >= 0 ? Math.round(fix.speed * 3.6) : null;
 
   const complete = async (status: 'delivered' | 'not_home' | 'retry') => {
@@ -439,6 +451,12 @@ export default function NavigatePage() {
         <div className="mt-2 truncate text-center text-sm font-medium text-black/70 dark:text-white/75">
           Stop {next.sequence} van {route.stops.length} · {next.formattedAddress ?? next.rawAddress}
         </div>
+        {later.length > 0 && (
+          <div className="mt-0.5 truncate text-center text-xs text-black/50 dark:text-white/50">
+            Daarna: {[later[0].street, [later[0].houseNumber, later[0].houseNumberAddition].filter(Boolean).join('-')].filter(Boolean).join(' ') || later[0].rawAddress}
+            {' · '}nog {later.length + 1} stops{finishAt ? ` · klaar ±${formatClock(finishAt)}` : ''}
+          </div>
+        )}
         {next.notes && <div className="mt-1 truncate text-center text-sm text-amber-700">📝 {next.notes}</div>}
         {arrived ? (
           <div className="mt-3 space-y-2">

@@ -1,5 +1,5 @@
 'use client';
-import { useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 
 /** Kaartweergave: automatisch (standaard: licht overdag, donker na zonsondergang), donker of licht. */
 export type MapTheme = 'dark' | 'light' | 'auto';
@@ -47,6 +47,13 @@ export function useMapTheme(): { theme: MapTheme; dark: boolean } {
     read,
     () => 'auto' as MapTheme,
   );
+  // Automatisch: elke minuut opnieuw kijken, zodat de kaart tijdens de rit vanzelf naar nacht/dag wisselt.
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (theme !== 'auto') return;
+    const id = setInterval(() => tick((n) => n + 1), 60_000);
+    return () => clearInterval(id);
+  }, [theme]);
   return { theme, dark: theme === 'dark' || (theme === 'auto' && isNightTime()) };
 }
 
