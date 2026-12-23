@@ -41,6 +41,7 @@ export default function NewRoutePage() {
   const [editing, setEditing] = useState<number | null>(null);
   const [name, setName] = useState(`Route ${new Date().toLocaleDateString('nl-NL', { day: 'numeric', month: 'long' })}`);
   const [mode, setMode] = useState<OptimizationMode>(settings.defaultOptimizationMode);
+  const [keepOrder, setKeepOrder] = useState(false);
   const [startText, setStartText] = useState(settings.defaultStart?.label ?? '');
   const [start, setStart] = useState(settings.defaultStart);
   const [startTime, setStartTime] = useState(() => {
@@ -143,10 +144,10 @@ export default function NewRoutePage() {
       const [h, m] = startTime.split(':').map(Number);
       const st = new Date();
       st.setHours(h, m, 0, 0);
-      const route = newRoute({ name, mode, start: startPlace, startTime: st.toISOString() });
+      const route = newRoute({ name, mode, start: startPlace, startTime: st.toISOString(), keepOrder });
       const { failed, mock } = await importAddresses(route.id, list, (d, t) => setProgress(`${d}/${t} adressen gegeocodeerd`));
       if (autoPlan) {
-        setProgress('Route optimaliseren…');
+        setProgress(keepOrder ? 'Route in lijstvolgorde berekenen…' : 'Route optimaliseren…');
         await optimize(route.id, mode);
       }
       setProgress(null);
@@ -315,15 +316,18 @@ export default function NewRoutePage() {
               <label className="label">Optimalisatie</label>
               <div className="grid gap-1.5">
                 {(['fastest', 'shortest', 'smart'] as const).map((m) => (
-                  <button key={m} onClick={() => setMode(m)} className={`rounded-xl border px-3 py-2 text-left text-sm ${mode === m ? 'border-neon-500 bg-neon-500/10 text-neon-400' : 'border-white/10 text-white/70'}`}>
+                  <button key={m} onClick={() => { setMode(m); setKeepOrder(false); }} className={`rounded-xl border px-3 py-2 text-left text-sm ${mode === m && !keepOrder ? 'border-neon-500 bg-neon-500/10 text-neon-400' : 'border-white/10 text-white/70'}`}>
                     {modeLabel(m)}
                   </button>
                 ))}
+                <button onClick={() => setKeepOrder(true)} className={`rounded-xl border px-3 py-2 text-left text-sm ${keepOrder ? 'border-neon-500 bg-neon-500/10 text-neon-400' : 'border-white/10 text-white/70'}`}>
+                  Lijstvolgorde: niet optimaliseren, rijden zoals op de lijst
+                </button>
               </div>
             </div>
             <label className="flex items-center gap-2 text-sm text-white/70">
               <input type="checkbox" className="h-4 w-4 accent-[#1ff28a]" checked={autoPlan} onChange={(e) => setAutoPlan(e.target.checked)} />
-              Route direct optimaliseren en plannen
+              {keepOrder ? 'Route direct plannen' : 'Route direct optimaliseren en plannen'}
             </label>
             <ErrorNote error={error} />
             {progress && <div className="text-sm text-neon-400">{progress}</div>}

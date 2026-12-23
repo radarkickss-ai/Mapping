@@ -201,6 +201,8 @@ export interface Route {
   /** Gecodeerde polyline van de geoptimaliseerde rijroute (lat,lng paren). */
   geometry?: [number, number][];
   routingProvider?: string;
+  /** Niet optimaliseren: rijden in de volgorde van de (papieren) rittenlijst; alleen rijtijden en route berekenen. */
+  keepOrder?: boolean;
   createdAt: string;
   updatedAt: string;
   version: number;

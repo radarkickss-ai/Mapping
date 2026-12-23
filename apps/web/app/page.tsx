@@ -181,7 +181,8 @@ export default function MapHome() {
     setSheet(order[Math.max(0, Math.min(2, i + (dy < 0 ? 1 : -1) * (Math.abs(dy) > 220 ? 2 : 1)))]);
   };
 
-  const mainLabel = !stops.length ? '' : stale ? 'Plan en start rit' : p && p.delivered + p.failed > 0 ? 'Verder rijden' : 'Start rit';
+  const keepOrder = !!route?.keepOrder;
+  const mainLabel = !stops.length ? '' : stale ? (keepOrder ? 'Start rit' : 'Plan en start rit') : p && p.delivered + p.failed > 0 ? 'Verder rijden' : 'Start rit';
 
   return (
     <div className={`fixed inset-0 overflow-hidden ${dark ? 'dark bg-black text-white' : 'bg-[#f2f2f7] text-gray-900'}`}>
@@ -265,6 +266,31 @@ export default function MapHome() {
         </div>
 
         <div className="flex-1 overflow-y-auto overscroll-contain pb-[env(safe-area-inset-bottom)]">
+          {stops.length > 1 && (
+            <div className="mx-4 mb-3">
+              <div className="grid grid-cols-2 gap-1 rounded-xl bg-gray-100 p-1 text-[15px] dark:bg-white/10" role="radiogroup" aria-label="Volgorde van de stops">
+                {([[false, 'Slimste volgorde'], [true, 'Lijstvolgorde']] as const).map(([v, label]) => (
+                  <button
+                    key={label}
+                    role="radio"
+                    aria-checked={keepOrder === v}
+                    disabled={!!status}
+                    onClick={() => keepOrder !== v && void useStore.getState().setKeepOrder(route!.id, v).catch((e) => setError((e as Error).message))}
+                    className={`rounded-lg py-2 font-medium ${keepOrder === v ? 'bg-white text-gray-900 shadow-sm dark:bg-[#3a3a3c] dark:text-white' : 'text-gray-500 dark:text-white/55'}`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <div className="mt-1.5 text-[13px] text-gray-500 dark:text-white/50">
+                {keepOrder
+                  ? 'Je rijdt de stops in de volgorde van je rittenlijst. Alleen de route ertussen wordt berekend.'
+                  : route?.comparison && route.comparison.savedSec > 60 && !stale
+                    ? `Geoptimaliseerd: ${formatDuration(route.comparison.savedSec)} sneller dan je lijstvolgorde.`
+                    : 'De app zet de stops in de snelste volgorde.'}
+              </div>
+            </div>
+          )}
           {failed.length > 0 && <div className="mx-4 mb-2 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-500/15 dark:text-red-300">{failed.length} adres(sen) niet gevonden. Tik erop om te verbeteren.</div>}
 
           {selectedStop && (

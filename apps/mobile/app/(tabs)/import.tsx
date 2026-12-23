@@ -29,6 +29,7 @@ export default function ImportScreen() {
   const [text, setText] = useState('');
   const [list, setList] = useState<ParsedAddress[]>([]);
   const [mode, setMode] = useState<OptimizationMode>(settings.defaultOptimizationMode);
+  const [keepOrder, setKeepOrder] = useState(false);
   const [startText, setStartText] = useState(settings.defaultStart?.label ?? '');
   const [start, setStart] = useState(settings.defaultStart);
   const [error, setError] = useState<string | null>(null);
@@ -135,9 +136,9 @@ export default function ImportScreen() {
         if (results[0].status === 'failed') throw new Error('Startadres niet gevonden.');
         startPlace = { label: results[0].formattedAddress, lat: results[0].lat, lng: results[0].lng };
       }
-      const route = newRoute({ mode, start: startPlace, startTime: new Date().toISOString() });
+      const route = newRoute({ mode, start: startPlace, startTime: new Date().toISOString(), keepOrder });
       const { failed } = await importAddresses(route.id, list, (d, t) => setProgress(`${d}/${t} gegeocodeerd`));
-      setProgress('Route optimaliseren…');
+      setProgress(keepOrder ? 'Route in lijstvolgorde berekenen…' : 'Route optimaliseren…');
       await optimize(route.id, mode);
       setProgress(null);
       setList([]);
@@ -215,7 +216,8 @@ export default function ImportScreen() {
           <Button title="📍" variant="secondary" onPress={useMyLocation} />
         </View>
         <Text style={s.label}>Optimalisatie</Text>
-        <Segmented value={mode} options={(['fastest', 'shortest', 'smart'] as const).map((m) => [m, modeLabel(m)] as [OptimizationMode, string])} onChange={setMode} />
+        <Segmented value={keepOrder ? 'list' : 'smart'} options={[['smart', 'Optimaliseren'], ['list', 'Lijstvolgorde']]} onChange={(v) => setKeepOrder(v === 'list')} />
+        {!keepOrder && <Segmented value={mode} options={(['fastest', 'shortest', 'smart'] as const).map((m) => [m, modeLabel(m)] as [OptimizationMode, string])} onChange={setMode} />}
       </Card>
       {error && <Note tone="error" text={error} />}
       {progress && <Note tone="ok" text={progress} />}

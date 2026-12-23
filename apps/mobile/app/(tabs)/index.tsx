@@ -11,7 +11,7 @@ import { Alert, Animated, PanResponder, Pressable, ScrollView, Text, View, useWi
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AddressAutocomplete } from '../../src/components/AddressAutocomplete';
 import { RouteMap } from '../../src/components/RouteMap';
-import { Button, StatusBadge, s } from '../../src/components/ui';
+import { Button, Segmented, StatusBadge, s } from '../../src/components/ui';
 import { useRoute, useStore } from '../../src/lib/store';
 import { colors } from '../../src/theme';
 
@@ -176,7 +176,7 @@ export default function MapHome() {
         {stops.length > 0 && (
           <View style={{ flexDirection: 'row', gap: 8, paddingHorizontal: 16, paddingBottom: 10 }}>
             {stale ? (
-              <Button title={busy ? 'Bezig…' : `✨ Optimaliseer route (${open.length})`} style={{ flex: 1 }} loading={!!busy} onPress={() => run(() => useStore.getState().optimize(route!.id, route!.mode))} />
+              <Button title={busy ? 'Bezig…' : route?.keepOrder ? `Plan in lijstvolgorde (${open.length})` : `✨ Optimaliseer route (${open.length})`} style={{ flex: 1 }} loading={!!busy} onPress={() => run(() => useStore.getState().optimize(route!.id, route!.mode))} />
             ) : next ? (
               <>
                 <Button title="➤  Start" style={{ flex: 1 }} onPress={() => router.push('/navigate')} />
@@ -188,6 +188,21 @@ export default function MapHome() {
           </View>
         )}
         <ScrollView contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: insets.bottom + 90 }}>
+          {stops.length > 1 && (
+            <View style={{ paddingHorizontal: 4, paddingBottom: 10 }}>
+              <Segmented
+                value={route?.keepOrder ? 'list' : 'smart'}
+                options={[['smart', 'Slimste volgorde'], ['list', 'Lijstvolgorde']]}
+                onChange={(v) => {
+                  const keep = v === 'list';
+                  if (keep !== !!route?.keepOrder) void run(() => useStore.getState().setKeepOrder(route!.id, keep));
+                }}
+              />
+              <Text style={[s.muted, { fontSize: 12, marginTop: 4 }]}>
+                {route?.keepOrder ? 'Stops in de volgorde van je rittenlijst; alleen de route ertussen wordt berekend.' : 'De app zet de stops in de snelste volgorde.'}
+              </Text>
+            </View>
+          )}
           {stops.map((x) => (
             <View key={x.id} style={[s.row, { paddingVertical: 10, borderTopWidth: 1, borderColor: colors.border }]}>
               <View style={{ width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: x.geocodeStatus === 'failed' ? 'rgba(239,68,68,0.2)' : 'rgba(255,255,255,0.08)' }}>

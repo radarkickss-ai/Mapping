@@ -49,7 +49,7 @@ async function orToolsOrder(route: Route, matrix: TravelMatrix, opts: PlanOption
 export async function optimizeWithProviders(route: Route, opts: PlanOptions & { geometry?: boolean }) {
   const { routing } = services();
   const { matrix, cached } = await getMatrix(route, opts);
-  const presetOrder = await orToolsOrder(route, matrix, opts);
+  const presetOrder = route.keepOrder ? undefined : await orToolsOrder(route, matrix, opts);
   const result = planRoute(route, matrix, { ...opts, presetOrder, timeLimitMs: opts.timeLimitMs ?? (opts.reoptimize ? 800 : Math.min(4000, 500 + route.stops.length * 25)) });
   let out = result.route;
   if (opts.geometry !== false) {

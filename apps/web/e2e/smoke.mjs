@@ -134,6 +134,16 @@ await step('12-kaart-snel-invoeren', async () => {
   await page.waitForURL(/\/navigate/, { timeout: 30000 });
   await page.goto(`${BASE}/`);
   await page.getByRole('button', { name: /Start rit|Verder rijden/ }).waitFor({ timeout: 30000 });
+  // Optimalisatie ongedaan maken: lijstvolgorde = volgorde van invoer.
+  await page.getByRole('radio', { name: 'Lijstvolgorde' }).click();
+  await page.getByRole('radio', { name: 'Lijstvolgorde', checked: true }).waitFor();
+  await page.getByText(/volgorde van je rittenlijst/).waitFor();
+  await page.waitForFunction(() => !document.body.innerText.includes('Lijstvolgorde aanhouden'), null, { timeout: 30000 });
+  const order = await page.locator('ul li').allInnerTexts();
+  const pos = ['Damrak', 'Kerkstraat', 'Overtoom'].map((w) => order.findIndex((t) => t.includes(w)));
+  if (pos.some((i) => i < 0) || !(pos[0] < pos[1] && pos[1] < pos[2])) throw new Error(`lijstvolgorde klopt niet: ${JSON.stringify(order)}`);
+  await page.getByRole('radio', { name: 'Slimste volgorde' }).click();
+  await page.getByRole('radio', { name: 'Slimste volgorde', checked: true }).waitFor();
   await page.getByRole('button', { name: 'Menu' }).click();
   await page.getByRole('link', { name: /Dashboard/ }).waitFor();
 });

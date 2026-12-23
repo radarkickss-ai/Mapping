@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
-  addStop, applyGeocode, resolvedToGeocode, changeStopStatus, createRoute, DEFAULT_SETTINGS, moveStop, OfflineQueue, removeStop, stopFromAddress, updateStop,
+  addStop, applyGeocode, resolvedToGeocode, changeStopStatus, createRoute, DEFAULT_SETTINGS, FINAL_STATUSES, moveStop, OfflineQueue, removeStop, stopFromAddress, updateStop,
   type DeliveryStatus, type GeocodeResult, type KeyValueStore, type LatLng, type ParsedAddress, type ProofOfDelivery, type Route, type RouteEvent, type Stop, type UserSettings,
 } from '@swiftroute/core';
 import { create } from 'zustand';
@@ -33,7 +33,7 @@ export interface AppState {
   setUser(userId: string): void;
   setRoutes(routes: Route[]): void;
   upsertRouteLocal(route: Route): void;
-  newRoute(input?: Partial<Pick<Route, 'name' | 'mode' | 'start' | 'end' | 'startTime'>>): Route;
+  newRoute(input?: Partial<Pick<Route, 'name' | 'mode' | 'start' | 'end' | 'startTime' | 'keepOrder'>>): Route;
   deleteRoute(id: string): void;
   setActive(id?: string): void;
   importAddresses(routeId: string, addresses: ParsedAddress[], onProgress?: (d: number, t: number) => void): Promise<{ failed: number; mock: boolean }>;
@@ -43,6 +43,8 @@ export interface AppState {
   deleteStop(routeId: string, stopId: string): void;
   reorderStop(routeId: string, stopId: string, newSeq: number): void;
   setRouteMode(routeId: string, mode: Route['mode']): void;
+  /** Lijstvolgorde aan/uit en direct opnieuw plannen (aan = optimalisatie ongedaan maken). */
+  setKeepOrder(routeId: string, keepOrder: boolean): Promise<void>;
   optimize(routeId: string, mode?: Route['mode']): Promise<void>;
   reoptimize(routeId: string, origin?: { lat: number; lng: number }): Promise<void>;
   setStatus(routeId: string, stopId: string, status: DeliveryStatus, proof?: Omit<ProofOfDelivery, 'capturedAt'>): Promise<void>;
@@ -166,6 +168,21 @@ export function createAppStore(deps: StoreDeps) {
           deleteStop: (routeId, stopId) => save(removeStop(getRoute(routeId), stopId)),
           reorderStop: (routeId, stopId, newSeq) => save(moveStop(getRoute(routeId), stopId, newSeq, false)),
           setRouteMode: (routeId, mode) => save({ ...getRoute(routeId), mode, updatedAt: new Date().toISOString() }),
+          setKeepOrder: async (routeId, keepOrder) => {
+            const route = { ...getRoute(routeId), keepOrder, updatedAt: new Date().toISOString() };
+            save(route);
+            const plannable = route.stops.some((s) => s.lat !== undefined && s.geocodeStatus !== 'failed' && !FINAL_STATUSES.includes(s.status));
+            if (!plannable) return;
+            set({ busy: keepOrder ? 'Lijstvolgorde aanhouden…' : 'Route optimaliseren…' });
+            try {
+              // Rit al bezig: alleen het resterende deel; anders de hele rit.
+              const started = route.status === 'active' || route.stops.some((s) => FINAL_STATUSES.includes(s.status));
+              const res = await api.optimize(route, started ? { reoptimize: true, departure: new Date().toISOString() } : { departure: route.startTime });
+              save({ ...res.route, keepOrder });
+            } finally {
+              set({ busy: undefined });
+            }
+          },
   
           optimize: async (routeId, mode) => {
             set({ busy: 'Route optimaliseren…' });
