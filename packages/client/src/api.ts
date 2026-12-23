@@ -50,6 +50,7 @@ export interface GeometryReply {
   mock: boolean;
   trafficAware?: boolean;
   trafficDelaySec?: number;
+  speedLimits?: { from: number; to: number; kmh: number }[];
 }
 
 export type Api = ReturnType<typeof createApi>;

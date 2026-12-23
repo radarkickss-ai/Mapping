@@ -1,7 +1,7 @@
 'use client';
 import {
   announcementStage, buildRouteIndex, destinationSide, formatClock, formatDuration, formatNavDistance, haversineM, maneuverText, navProgress, nextStop, preferenceForMode, remainingStops, routeProgress,
-  significantSteps, sliceRoute, stepPositions, type NavStep, type RouteIndex,
+  significantSteps, sliceRoute, speedLimitAt, stepPositions, type NavStep, type RouteIndex,
 } from '@swiftroute/core';
 import { Check, ExternalLink, List, LocateFixed, Volume2, VolumeX, X } from 'lucide-react';
 import dynamic from 'next/dynamic';
@@ -21,6 +21,7 @@ type Fix = { lat: number; lng: number; accuracy?: number; heading?: number | nul
 type Leg = {
   coords: [number, number][]; distanceM: number; durationSec: number; steps: NavStep[]; forStopId: string; mock: boolean; idx: RouteIndex; stepAlong: number[];
   trafficAware: boolean; trafficDelaySec: number; fetchedAt: number;
+  speedLimits?: { from: number; to: number; kmh: number }[];
 };
 
 /** Hoe vaak we tijdens het rijden opnieuw naar het verkeer kijken (alleen met live verkeer). */
@@ -130,6 +131,7 @@ export default function NavigatePage() {
       return {
         coords: g.coordinates, distanceM: g.distanceM, durationSec: g.durationSec, steps, forStopId: stopId, mock: g.mock, idx, stepAlong: stepPositions(steps, idx),
         trafficAware: !!g.trafficAware, trafficDelaySec: g.trafficDelaySec ?? 0, fetchedAt: Date.now(),
+        speedLimits: g.speedLimits,
       };
     },
     [prefer],
@@ -323,6 +325,9 @@ export default function NavigatePage() {
   const lastEta = later.length ? later[later.length - 1].eta : undefined;
   const finishAt = lastEta && eta && next.eta ? new Date(new Date(lastEta).getTime() + (eta.getTime() - new Date(next.eta).getTime())) : lastEta ? new Date(lastEta) : undefined;
   const speedKmh = fix?.speed != null && fix.speed >= 0 ? Math.round(fix.speed * 3.6) : null;
+  // Maximumsnelheid op dit stuk weg (TomTom), zoals Google Maps; rood bij duidelijk te hard.
+  const limitKmh = progress ? speedLimitAt(leg?.speedLimits, progress.segment) : undefined;
+  const tooFast = limitKmh !== undefined && speedKmh !== null && speedKmh > limitKmh + 4;
 
   const complete = async (status: 'delivered' | 'not_home' | 'retry') => {
     await setStatus(route.id, next.id, status);
@@ -424,10 +429,19 @@ export default function NavigatePage() {
           <LocateFixed size={18} /> Hercentreren
         </button>
       )}
-      {speedKmh !== null && follow && !overview && !arrived && (
-        <div className="absolute left-3 z-10 flex h-14 w-14 flex-col items-center justify-center rounded-full border-2 border-white/80 bg-ink-900/85 text-white shadow-xl" style={{ bottom: 200 }}>
-          <span className="text-lg font-bold leading-none">{speedKmh}</span>
-          <span className="text-[9px] text-white/60">km/u</span>
+      {(speedKmh !== null || limitKmh !== undefined) && follow && !overview && !arrived && (
+        <div className="absolute left-3 z-10 flex items-end gap-1.5" style={{ bottom: 200 }}>
+          {limitKmh !== undefined && (
+            <div className="flex h-14 w-14 items-center justify-center rounded-full border-[5px] border-[#e30613] bg-white text-xl font-extrabold text-black shadow-xl" aria-label={`Maximumsnelheid ${limitKmh}`}>
+              {limitKmh}
+            </div>
+          )}
+          {speedKmh !== null && (
+            <div className={`flex h-14 w-14 flex-col items-center justify-center rounded-full border-2 text-white shadow-xl ${tooFast ? 'border-white bg-[#e30613]' : 'border-white/80 bg-ink-900/85'}`}>
+              <span className="text-lg font-bold leading-none">{speedKmh}</span>
+              <span className={`text-[9px] ${tooFast ? 'text-white' : 'text-white/60'}`}>km/u</span>
+            </div>
+          )}
         </div>
       )}
 
