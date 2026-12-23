@@ -9,22 +9,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { AddressAutocomplete } from '@/components/AddressAutocomplete';
 import { ErrorNote, PageHeader } from '@/components/ui';
 import { api } from '@/lib/api';
+import { scanImages, toJpegBase64 } from '@/lib/scan';
 import { useStore } from '@/lib/store';
 
 type Tab = 'scan' | 'paste' | 'file' | 'single';
 
 /** Verklein een foto tot max. 2000 px (leesbaar voor tekst, klein genoeg voor upload). */
-async function toJpegBase64(file: File, max = 2000): Promise<{ mediaType: 'image/jpeg'; data: string; preview: string }> {
-  const img = await createImageBitmap(file);
-  const scale = Math.min(1, max / Math.max(img.width, img.height));
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.round(img.width * scale);
-  canvas.height = Math.round(img.height * scale);
-  canvas.getContext('2d')!.drawImage(img, 0, 0, canvas.width, canvas.height);
-  const url = canvas.toDataURL('image/jpeg', 0.85);
-  return { mediaType: 'image/jpeg', data: url.split(',')[1], preview: url };
-}
-
 const EXAMPLE = `Damrak 1, 1012 LG Amsterdam
 Coolsingel 40, 3011 AD Rotterdam
 Domplein 29, 3512 JE Utrecht`;
@@ -109,19 +99,7 @@ export default function NewRoutePage() {
     setError(null);
     setScanning(true);
     try {
-      const images = photos.map(({ mediaType, data }) => ({ mediaType, data }));
-      const KEY = 'sr-scan-code';
-      let r;
-      try {
-        r = await api.scan(images, localStorage.getItem(KEY) ?? undefined);
-      } catch (e) {
-        if ((e as { status?: number }).status !== 401) throw e;
-        // Eenmalig de scan-code vragen en op dit apparaat onthouden.
-        const code = window.prompt('Voer je scan-code in (eenmalig op dit apparaat):')?.trim();
-        if (!code) throw new Error('Scannen geannuleerd: scan-code nodig.');
-        r = await api.scan(images, code);
-        localStorage.setItem(KEY, code);
-      }
+      const r = await scanImages(photos.map(({ mediaType, data }) => ({ mediaType, data })));
       if (!r.addresses.length) setError('Er zijn geen adressen gevonden op de foto. Maak een scherpere foto met de hele lijst in beeld.');
       add(r.addresses);
       setUnreadable(r.unreadable);

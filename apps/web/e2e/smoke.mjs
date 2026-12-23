@@ -100,7 +100,7 @@ await step('10-rittenlijst-scan', async () => {
   // na plannen terug naar de kaart, met de route klaar om te starten
   await page.waitForURL(`${BASE}/`);
   await page.getByText('6 stops').waitFor({ timeout: 30000 });
-  await page.getByRole('button', { name: 'Start' }).waitFor({ timeout: 30000 });
+  await page.getByRole('button', { name: /Start rit/ }).waitFor({ timeout: 30000 });
 });
 await step('11-adres-autocomplete', async () => {
   await page.goto(`${BASE}/routes/new`);
@@ -120,7 +120,7 @@ await step('11-adres-autocomplete', async () => {
 await step('12-kaart-snel-invoeren', async () => {
   // Hoofdscherm zoals Google Maps: adressen snel achter elkaar in de zoekbalk, daarna optimaliseren en starten.
   await page.goto(`${BASE}/`);
-  await page.getByRole('button', { name: /Nieuwe route beginnen/ }).click().catch(() => {});
+  await page.getByRole('button', { name: /Nieuwe rit beginnen/ }).click().catch(() => {});
   page.once('dialog', (d) => d.accept());
   await page.evaluate(() => {});
   const search = page.getByRole('combobox').first();
@@ -130,8 +130,10 @@ await step('12-kaart-snel-invoeren', async () => {
     await search.press('Enter');
   }
   if (!(await search.evaluate((el) => el === document.activeElement))) throw new Error('zoekbalk verloor focus');
-  await page.getByRole('button', { name: /Optimaliseer route/ }).click();
-  await page.getByRole('button', { name: 'Start' }).waitFor({ timeout: 30000 });
+  await page.getByRole('button', { name: /Plan en start rit/ }).click();
+  await page.waitForURL(/\/navigate/, { timeout: 30000 });
+  await page.goto(`${BASE}/`);
+  await page.getByRole('button', { name: /Start rit|Verder rijden/ }).waitFor({ timeout: 30000 });
   await page.getByRole('button', { name: 'Menu' }).click();
   await page.getByRole('link', { name: /Dashboard/ }).waitFor();
 });
