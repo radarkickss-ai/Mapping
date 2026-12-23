@@ -3,6 +3,7 @@ import { FINAL_STATUSES, type Route, type Stop } from '@swiftroute/core';
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { useEffect, useRef, useState } from 'react';
+import { addTrafficLayer } from '@/lib/traffic';
 
 export interface PlanMapProps {
   route?: Route;
@@ -49,6 +50,7 @@ export default function PlanMap({ route, me, selectedStopId, onSelectStop, paddi
       m.addSource('route', { type: 'geojson', data: empty });
       m.addLayer({ id: 'route-casing', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#1e40af', 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 4, 16, 10] } });
       m.addLayer({ id: 'route-line', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#3b82f6', 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 2.5, 16, 7] } });
+      void addTrafficLayer(m, 'route-casing');
       setLoaded(true);
     });
     return () => {

@@ -3,6 +3,7 @@ import { relativeAngle, STATUS_COLORS, type Route } from '@swiftroute/core';
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { useEffect, useRef, useState } from 'react';
+import { addTrafficLayer } from '@/lib/traffic';
 
 export interface NavPosition {
   lat: number;
@@ -150,6 +151,7 @@ export default function NavMap({ route, leg, legLength, position, turn, follow, 
           'icon-ignore-placement': true,
         },
       });
+      void addTrafficLayer(m, 'leg-casing', night);
       setLoaded(true);
     });
     const userMove = () => {
