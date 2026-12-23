@@ -142,7 +142,7 @@ export function AddressAutocomplete({ onSelect, near, placeholder = 'Zoek een ad
           else submitFreeText();
         }}
       >
-        <div className={`relative flex flex-1 items-center ${floating ? (light ? 'rounded-2xl bg-white text-gray-900 shadow-[0_4px_20px_rgba(0,0,0,0.15)]' : 'rounded-2xl border border-white/10 bg-navy-900/95 shadow-2xl backdrop-blur') : ''}`}>
+        <div className={`relative flex flex-1 items-center ${floating ? (light ? 'rounded-2xl bg-white text-gray-900 shadow-[0_4px_20px_rgba(0,0,0,0.15)]' : 'rounded-2xl bg-[#1c1c1e]/95 shadow-2xl backdrop-blur') : ''}`}>
           {leading}
           <input
             ref={inputRef}

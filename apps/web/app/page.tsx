@@ -13,6 +13,7 @@ import { openExternal } from '@/components/ExternalNav';
 import type { PlanMapProps } from '@/components/PlanMap';
 import { scanImages, toJpegBase64 } from '@/lib/scan';
 import { useRoute, useStore } from '@/lib/store';
+import { useMapTheme } from '@/lib/theme';
 
 const PlanMap = dynamic<PlanMapProps>(() => import('@/components/PlanMap'), { ssr: false, loading: () => <div className="absolute inset-0 bg-[#f2f2f7]" /> });
 
@@ -53,6 +54,7 @@ export default function MapHome() {
   const route = useRoute();
   const settings = useStore((s) => s.settings);
   const busy = useStore((s) => s.busy);
+  const { dark } = useMapTheme();
   const { newRoute, addStopToRoute, importAddresses, optimize, deleteStop, setActive } = useStore.getState();
   const [sheet, setSheet] = useState<Sheet>('peek');
   const [menu, setMenu] = useState(false);
@@ -182,33 +184,33 @@ export default function MapHome() {
   const mainLabel = !stops.length ? '' : stale ? 'Plan en start rit' : p && p.delivered + p.failed > 0 ? 'Verder rijden' : 'Start rit';
 
   return (
-    <div className="fixed inset-0 overflow-hidden bg-[#f2f2f7] text-gray-900">
-      <PlanMap route={route} me={me} selectedStopId={selected} onSelectStop={onSelectStop} focus={focus} padding={{ top: 90, bottom: 200 }} />
+    <div className={`fixed inset-0 overflow-hidden ${dark ? 'dark bg-black text-white' : 'bg-[#f2f2f7] text-gray-900'}`}>
+      <PlanMap route={route} me={me} selectedStopId={selected} onSelectStop={onSelectStop} focus={focus} padding={{ top: 90, bottom: 200 }} night={dark} />
 
       {/* Zoekbalk */}
       <div className="absolute inset-x-3 top-[max(12px,env(safe-area-inset-top))] z-20 mx-auto max-w-xl space-y-2 lg:left-4 lg:right-auto lg:w-[420px]">
         <AddressAutocomplete
           floating
-          light
+          light={!dark}
           near={near}
           placeholder={stops.length ? 'Volgend adres…' : 'Typ een adres…'}
           onSelect={addOne}
           onPasteLines={addMany}
           leading={
-            <button type="button" onClick={() => setMenu(true)} className="pl-3.5 text-gray-500" aria-label="Menu">
+            <button type="button" onClick={() => setMenu(true)} className={`pl-3.5 ${dark ? "text-white/60" : "text-gray-500"}`} aria-label="Menu">
               <Menu size={22} />
             </button>
           }
         />
         {status && (
-          <div className="flex w-fit items-center gap-2 rounded-full bg-white px-3.5 py-2 text-sm font-medium text-blue-700 shadow-md">
+          <div className="flex w-fit items-center gap-2 rounded-full bg-white px-3.5 py-2 text-sm font-medium text-blue-700 shadow-md dark:bg-[#1c1c1e] dark:text-blue-400">
             <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-blue-200 border-t-blue-600" />
             {status}
           </div>
         )}
         {toast && <div className="w-fit rounded-full bg-green-600 px-3.5 py-2 text-sm font-semibold text-white shadow-md">{toast}</div>}
         {error && (
-          <div className="flex items-start gap-2 rounded-2xl bg-white px-3.5 py-2.5 text-sm text-red-700 shadow-md">
+          <div className="flex items-start gap-2 rounded-2xl bg-white px-3.5 py-2.5 text-sm text-red-700 shadow-md dark:bg-[#1c1c1e] dark:text-red-400">
             <span className="flex-1">{error}</span>
             <button onClick={() => setError(null)} className="text-gray-400" aria-label="Sluiten"><X size={16} /></button>
           </div>
@@ -218,7 +220,7 @@ export default function MapHome() {
       {me && (
         <button
           onClick={() => setFocus({ ...me, key: String(Date.now()) })}
-          className="absolute right-3 z-10 rounded-full bg-white p-3 text-blue-600 shadow-md transition-all lg:bottom-6"
+          className="absolute right-3 z-10 rounded-full bg-white p-3 text-blue-600 shadow-md transition-all lg:bottom-6 dark:bg-[#1c1c1e] dark:text-blue-400"
           style={{ bottom: `calc(${SHEET_HEIGHT[sheet]} + 12px)` }}
           aria-label="Mijn locatie"
         >
@@ -230,16 +232,16 @@ export default function MapHome() {
 
       {/* Onderpaneel (mobiel) / zijpaneel (desktop) */}
       <div
-        className="absolute inset-x-0 bottom-0 z-10 flex flex-col rounded-t-[28px] bg-white shadow-[0_-6px_30px_rgba(0,0,0,0.12)] transition-[height] duration-200 lg:bottom-4 lg:left-4 lg:right-auto lg:top-24 lg:!h-auto lg:w-[420px] lg:rounded-[28px]"
+        className="absolute inset-x-0 bottom-0 z-10 flex flex-col rounded-t-[28px] bg-white shadow-[0_-6px_30px_rgba(0,0,0,0.12)] dark:bg-[#1c1c1e] dark:shadow-[0_-6px_30px_rgba(0,0,0,0.6)] transition-[height] duration-200 lg:bottom-4 lg:left-4 lg:right-auto lg:top-24 lg:!h-auto lg:w-[420px] lg:rounded-[28px]"
         style={{ height: SHEET_HEIGHT[sheet] }}
       >
         <div className="cursor-grab touch-none px-5 pb-3 pt-2 lg:cursor-default" onPointerDown={onPointerDown} onPointerUp={onPointerUp}>
-          <div className="mx-auto mb-3 h-1.5 w-10 rounded-full bg-gray-300 lg:hidden" />
+          <div className="mx-auto mb-3 h-1.5 w-10 rounded-full bg-gray-300 lg:hidden dark:bg-white/25" />
           <div className="text-[22px] font-bold leading-tight">
             {!stops.length ? 'Waar bezorg je vandaag?' : `${openStops.length} ${openStops.length === 1 ? 'stop' : 'stops'}`}
             {p && p.delivered > 0 && <span className="ml-2 text-base font-semibold text-green-600">{p.delivered} afgeleverd</span>}
           </div>
-          <div className="mt-0.5 truncate text-[15px] text-gray-500">
+          <div className="mt-0.5 truncate text-[15px] text-gray-500 dark:text-white/55">
             {!stops.length
               ? 'Typ adressen hierboven, of scan je rittenlijst.'
               : route?.metrics && !stale
@@ -258,21 +260,21 @@ export default function MapHome() {
               <Navigation size={22} /> {status ? 'Bezig…' : mainLabel}
             </button>
           ) : (
-            <div className="rounded-2xl bg-green-50 py-4 text-center text-[17px] font-semibold text-green-700">🎉 Alle stops gedaan</div>
+            <div className="rounded-2xl bg-green-50 py-4 text-center text-[17px] font-semibold text-green-700 dark:bg-green-500/15 dark:text-green-400">🎉 Alle stops gedaan</div>
           )}
         </div>
 
         <div className="flex-1 overflow-y-auto overscroll-contain pb-[env(safe-area-inset-bottom)]">
-          {failed.length > 0 && <div className="mx-4 mb-2 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{failed.length} adres(sen) niet gevonden. Tik erop om te verbeteren.</div>}
+          {failed.length > 0 && <div className="mx-4 mb-2 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-500/15 dark:text-red-300">{failed.length} adres(sen) niet gevonden. Tik erop om te verbeteren.</div>}
 
           {selectedStop && (
-            <div className="mx-4 mb-3 space-y-3 rounded-2xl bg-gray-50 p-3.5">
+            <div className="mx-4 mb-3 space-y-3 rounded-2xl bg-gray-50 p-3.5 dark:bg-white/5">
               <div className="flex items-start gap-2">
                 <div className="min-w-0 flex-1">
-                  <div className="text-xs text-gray-500">Stop {selectedStop.sequence}{selectedStop.eta ? ` · aankomst ${formatClock(selectedStop.eta)}` : ''}</div>
+                  <div className="text-xs text-gray-500 dark:text-white/50">Stop {selectedStop.sequence}{selectedStop.eta ? ` · aankomst ${formatClock(selectedStop.eta)}` : ''}</div>
                   <div className="font-semibold">{selectedStop.formattedAddress ?? selectedStop.rawAddress}</div>
                 </div>
-                <button onClick={() => setSelected(undefined)} className="text-gray-400" aria-label="Sluiten"><X size={18} /></button>
+                <button onClick={() => setSelected(undefined)} className="text-gray-400 dark:text-white/40" aria-label="Sluiten"><X size={18} /></button>
               </div>
               {selectedStop.geocodeStatus === 'failed' ? (
                 <AddressAutocomplete
@@ -286,16 +288,16 @@ export default function MapHome() {
               ) : (
                 selectedStop.lat !== undefined && (
                   <div className="flex gap-2">
-                    <button className="flex-1 rounded-xl bg-white py-2.5 text-sm font-medium shadow-sm" onClick={() => openExternal('apple', { lat: selectedStop.lat!, lng: selectedStop.lng! })}>Apple Kaarten</button>
-                    <button className="flex-1 rounded-xl bg-white py-2.5 text-sm font-medium shadow-sm" onClick={() => openExternal('google', { lat: selectedStop.lat!, lng: selectedStop.lng! })}>Google Maps</button>
-                    <button className="rounded-xl bg-white px-3 py-2.5 text-sm font-medium text-red-600 shadow-sm" onClick={() => { void deleteStop(route!.id, selectedStop.id); setSelected(undefined); }}>Verwijder</button>
+                    <button className="flex-1 rounded-xl bg-white py-2.5 text-sm font-medium shadow-sm dark:bg-white/10" onClick={() => openExternal('apple', { lat: selectedStop.lat!, lng: selectedStop.lng! })}>Apple Kaarten</button>
+                    <button className="flex-1 rounded-xl bg-white py-2.5 text-sm font-medium shadow-sm dark:bg-white/10" onClick={() => openExternal('google', { lat: selectedStop.lat!, lng: selectedStop.lng! })}>Google Maps</button>
+                    <button className="rounded-xl bg-white px-3 py-2.5 text-sm font-medium text-red-600 shadow-sm dark:bg-white/10 dark:text-red-400" onClick={() => { void deleteStop(route!.id, selectedStop.id); setSelected(undefined); }}>Verwijder</button>
                   </div>
                 )
               )}
             </div>
           )}
 
-          <ul className="divide-y divide-gray-100">
+          <ul className="divide-y divide-gray-100 dark:divide-white/10">
             {stops.map((s) => (
               <li key={s.id} className="flex items-center gap-3 px-4">
                 <button
@@ -309,14 +311,14 @@ export default function MapHome() {
                     {s.geocodeStatus === 'failed' ? '!' : s.geocodeStatus === 'pending' ? <span className="h-3 w-3 animate-spin rounded-full border-2 border-white/40 border-t-white" /> : s.sequence}
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className={`block truncate text-[16px] ${FINAL_STATUSES.includes(s.status) ? 'text-gray-400 line-through' : ''}`}>{s.formattedAddress ?? s.rawAddress}</span>
-                    <span className="block truncate text-[13px] text-gray-500">
+                    <span className={`block truncate text-[16px] ${FINAL_STATUSES.includes(s.status) ? 'text-gray-400 line-through dark:text-white/35' : ''}`}>{s.formattedAddress ?? s.rawAddress}</span>
+                    <span className="block truncate text-[13px] text-gray-500 dark:text-white/50">
                       {s.geocodeStatus === 'failed' ? 'Niet gevonden, tik om te verbeteren' : s.eta && !FINAL_STATUSES.includes(s.status) ? `Aankomst ${formatClock(s.eta)}` : ''}
                       {s.notes ? ` · ${s.notes}` : ''}
                     </span>
                   </span>
                 </button>
-                <button onClick={() => deleteStop(route!.id, s.id)} className="p-2 text-gray-300 hover:text-red-500" aria-label={`Verwijder ${s.formattedAddress ?? s.rawAddress}`}>
+                <button onClick={() => deleteStop(route!.id, s.id)} className="p-2 text-gray-300 hover:text-red-500 dark:text-white/25" aria-label={`Verwijder ${s.formattedAddress ?? s.rawAddress}`}>
                   <X size={18} />
                 </button>
               </li>
@@ -325,16 +327,16 @@ export default function MapHome() {
 
           <div className="space-y-1 px-4 py-3">
             {stops.length > 0 && (
-              <button className="flex w-full items-center gap-3 rounded-xl px-1 py-2.5 text-[16px] text-blue-600" disabled={!!status} onClick={() => photoRef.current?.click()}>
+              <button className="flex w-full items-center gap-3 rounded-xl px-1 py-2.5 text-[16px] text-blue-600 dark:text-blue-400" disabled={!!status} onClick={() => photoRef.current?.click()}>
                 <Camera size={20} /> Rittenlijst scannen
               </button>
             )}
-            <Link href="/routes/new" className="flex w-full items-center gap-3 rounded-xl px-1 py-2.5 text-[16px] text-blue-600">
+            <Link href="/routes/new" className="flex w-full items-center gap-3 rounded-xl px-1 py-2.5 text-[16px] text-blue-600 dark:text-blue-400">
               <ClipboardList size={20} /> Lijst plakken of Excel
             </Link>
             {route && stops.length > 0 && (
               <button
-                className="w-full py-3 text-center text-sm text-gray-400"
+                className="w-full py-3 text-center text-sm text-gray-400 dark:text-white/40"
                 onClick={() => {
                   if (confirm('Nieuwe, lege rit beginnen? De huidige blijft bewaard bij eerdere ritten.')) setActive(undefined);
                 }}
@@ -348,12 +350,12 @@ export default function MapHome() {
 
       {/* Menu */}
       {menu && (
-        <div className="fixed inset-0 z-50 flex" onClick={() => setMenu(false)}>
-          <nav className="h-full w-72 bg-white p-5 pt-[max(20px,env(safe-area-inset-top))] shadow-2xl" onClick={(e) => e.stopPropagation()}>
+        <div className={`fixed inset-0 z-50 flex ${dark ? 'dark' : ''}`} onClick={() => setMenu(false)}>
+          <nav className="h-full w-72 bg-white p-5 dark:bg-[#1c1c1e] dark:text-white pt-[max(20px,env(safe-area-inset-top))] shadow-2xl" onClick={(e) => e.stopPropagation()}>
             <div className="mb-6 text-xl font-bold">SwiftRoute</div>
             {MENU.map(({ href, label, icon: Icon }) => (
-              <Link key={href} href={href} className="flex items-center gap-3 rounded-xl px-3 py-3 text-[16px] text-gray-800 hover:bg-gray-50">
-                <Icon size={20} className="text-gray-500" /> {label}
+              <Link key={href} href={href} className="flex items-center gap-3 rounded-xl px-3 py-3 text-[16px] text-gray-800 hover:bg-gray-50 dark:text-white/90 dark:hover:bg-white/5">
+                <Icon size={20} className="text-gray-500 dark:text-white/50" /> {label}
               </Link>
             ))}
           </nav>
