@@ -31,18 +31,24 @@ export async function GET(req: Request, ctx: { params: Promise<{ z: string; x: s
     return new Response(EMPTY, { headers: { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=86400' } });
   }
   const night = new URL(req.url).searchParams.get('night') === '1';
-  const style = night ? 'relative-delay0-dark' : 'relative-delay0';
-  const url = `https://api.tomtom.com/traffic/map/4/tile/flow/${style}/${z}/${x}/${y}.png?key=${encodeURIComponent(key)}&tileSize=256&thickness=6`;
+  // Eerst alleen wegen met vertraging (relative-delay); valt TomTom daarover, dan de standaard verkeersstijl.
+  const styles = ['relative-delay', night ? 'relative0-dark' : 'relative0'];
   try {
-    const r = await fetch(url, { cache: 'no-store' });
-    if (!r.ok) return new Response('Verkeer niet beschikbaar.', { status: 502 });
-    return new Response(await r.arrayBuffer(), {
-      headers: {
-        'Content-Type': 'image/png',
-        // Verkeer verandert snel: 1 minuut in de browser, 2 minuten gedeeld op de server (scheelt TomTom-tegoed).
-        'Cache-Control': 'public, max-age=60, s-maxage=120, stale-while-revalidate=60',
-      },
-    });
+    for (const style of styles) {
+      const url = `https://api.tomtom.com/traffic/map/4/tile/flow/${style}/${z}/${x}/${y}.png?key=${encodeURIComponent(key)}&tileSize=256&thickness=6`;
+      const r = await fetch(url, { cache: 'no-store' });
+      if (r.status === 403 || r.status === 429) return new Response('Verkeer niet beschikbaar.', { status: 502 });
+      if (!r.ok) continue;
+      return new Response(await r.arrayBuffer(), {
+        headers: {
+          'Content-Type': 'image/png',
+          // Verkeer verandert snel: 1 minuut in de browser, 2 minuten gedeeld op de server (scheelt TomTom-tegoed).
+          'Cache-Control': 'public, max-age=60, s-maxage=120, stale-while-revalidate=60',
+          'X-Traffic-Style': style,
+        },
+      });
+    }
+    return new Response('Verkeer niet beschikbaar.', { status: 502 });
   } catch {
     return new Response('Verkeer niet beschikbaar.', { status: 502 });
   }
