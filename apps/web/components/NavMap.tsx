@@ -35,6 +35,8 @@ export interface NavMapProps {
   dest?: { lat: number; lng: number; label: string; stopId: string };
   /** Resterende meters tot de bestemming: bij naderen inzoomen en de kaart rustiger maken. */
   approachM?: number;
+  /** Flitsers op de route (icoon op de kaart). */
+  cameras?: { id: string; lat: number; lng: number }[];
   night?: boolean;
   /** Ruimte die de balken boven/onder innemen (px). */
   insets?: { top: number; bottom: number };
@@ -89,7 +91,7 @@ function arrowHead(): { width: number; height: number; data: Uint8Array } {
  * gekanteld (3D), de bestuurder onderin beeld. Positie en camera worden elk beeldje (60 fps)
  * tussen GPS-metingen in geïnterpoleerd, zodat niets schokt.
  */
-export default function NavMap({ route, leg, legLength, position, turn, follow, overview, onUserMove, night, dest, approachM, insets = { top: 140, bottom: 160 } }: NavMapProps) {
+export default function NavMap({ route, leg, legLength, position, turn, follow, overview, onUserMove, night, dest, approachM, cameras, insets = { top: 140, bottom: 160 } }: NavMapProps) {
   const el = useRef<HTMLDivElement>(null);
   const map = useRef<maplibregl.Map | null>(null);
   const puck = useRef<maplibregl.Marker | null>(null);
@@ -244,6 +246,19 @@ export default function NavMap({ route, leg, legLength, position, turn, follow, 
     const end = leg?.[leg.length - 1];
     link?.setData(end ? { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: [toLngLat(end), [dest.lng, dest.lat]] } } : empty);
   }, [dest, leg, loaded]);
+
+  // Flitsers als geel icoon op de kaart.
+  useEffect(() => {
+    const m = map.current;
+    if (!m || !loaded || !cameras?.length) return;
+    const markers = cameras.map((c) => {
+      const d = document.createElement('div');
+      d.className = 'sr-cam';
+      d.textContent = '📷';
+      return new maplibregl.Marker({ element: d }).setLngLat([c.lng, c.lat]).addTo(m);
+    });
+    return () => markers.forEach((mk) => mk.remove());
+  }, [cameras, loaded]);
 
   // Filekleuren weg op het laatste stuk: rustige kaart om het juiste huis te vinden.
   useEffect(() => {
