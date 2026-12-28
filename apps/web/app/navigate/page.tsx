@@ -1,7 +1,7 @@
 'use client';
 import {
   announcementStage, buildRouteIndex, destinationSide, formatClock, formatDuration, formatNavDistance, haversineM, maneuverText, navProgress, nextStop, preferenceForMode, remainingStops, routeProgress,
-  significantSteps, sliceRoute, speedLimitAt, stepPositions, type NavStep, type RouteIndex,
+  significantSteps, sliceRoute, speedLimitAt, cameraTiles, camerasOnRoute, nextCamera, type CameraOnRoute, type SpeedCamera, stepPositions, type NavStep, type RouteIndex,
 } from '@swiftroute/core';
 import { Check, ExternalLink, List, LocateFixed, Volume2, VolumeX, X } from 'lucide-react';
 import dynamic from 'next/dynamic';
@@ -295,6 +295,46 @@ export default function NavigatePage() {
     }
   }, [progress, fix, next, leg?.mock, voice, fetchLeg]);
 
+  // Flitsers (vaste flitspalen + trajectcontroles uit OpenStreetMap), zoals Flitsmeister.
+  const [cams, setCams] = useState<CameraOnRoute[]>([]);
+  useEffect(() => {
+    if (!leg) return;
+    let alive = true;
+    const pts = leg.coords.filter((_, i) => i % 10 === 0 || i === leg.coords.length - 1).map(([lat, lng]) => ({ lat, lng }));
+    void Promise.all(
+      cameraTiles(pts).map((t) =>
+        fetch(`/api/cameras?t=${t}`)
+          .then((r) => (r.ok ? r.json() : { cameras: [] }))
+          .then((j: { cameras?: SpeedCamera[] }) => j.cameras ?? [])
+          .catch(() => [] as SpeedCamera[]),
+      ),
+    ).then((lists) => alive && setCams(camerasOnRoute(leg.idx, lists.flat())));
+    return () => {
+      alive = false;
+    };
+  }, [leg?.idx]); // eslint-disable-line react-hooks/exhaustive-deps
+  const camList = useMemo(() => cams.map((c) => c.camera), [cams]);
+  const cam = progress ? nextCamera(cams, progress.alongM, 800) : undefined;
+  // In een trajectcontrole: laatst gepasseerde trajectpunt is een begin.
+  const inSection = useMemo(() => {
+    if (!progress) return undefined;
+    let cur: CameraOnRoute | undefined;
+    for (const c of cams) {
+      if (c.alongM > progress.alongM) break;
+      if (c.camera.kind === 'section_start') cur = c;
+      if (c.camera.kind === 'section_end') cur = undefined;
+    }
+    return cur;
+  }, [cams, progress]);
+  useEffect(() => {
+    if (!cam || !voice || cam.distM > 500) return;
+    const key = `cam:${cam.camera.id}`;
+    if (spoken.current.has(key)) return;
+    spoken.current.add(key);
+    const what = cam.camera.kind === 'section_start' ? 'Begin trajectcontrole' : cam.camera.kind === 'section_end' ? 'Einde trajectcontrole' : 'Flitser';
+    speak(`${what} over ${Math.max(50, Math.round(cam.distM / 50) * 50)} meter${cam.camera.maxspeed ? `, maximaal ${cam.camera.maxspeed}` : ''}`);
+  }, [cam, voice]);
+
   if (!route?.metrics) {
     return (
       <div className="flex min-h-dvh items-center justify-center p-6">
@@ -329,6 +369,7 @@ export default function NavigatePage() {
   const limitKmh = progress ? speedLimitAt(leg?.speedLimits, progress.segment) : undefined;
   const tooFast = limitKmh !== undefined && speedKmh !== null && speedKmh > limitKmh + 4;
 
+
   const complete = async (status: 'delivered' | 'not_home' | 'retry') => {
     await setStatus(route.id, next.id, status);
     setLeg(null);
@@ -349,6 +390,7 @@ export default function NavigatePage() {
         onUserMove={() => setFollow(false)}
         night={night}
         dest={dest}
+        cameras={camList}
         approachM={progress?.remainingM}
         insets={{ top: finalApproach ? 190 : 150, bottom: 190 }}
       />
@@ -402,6 +444,17 @@ export default function NavigatePage() {
             </div>
           )}
         </div>
+        {(cam || inSection) && !arrived && (
+          <div className={`flex w-fit items-center gap-2 rounded-full px-3 py-1.5 text-sm font-bold text-black shadow-lg ${cam && cam.distM < 300 ? 'bg-[#ff9f0a]' : 'bg-[#ffd60a]'}`}>
+            <span aria-hidden>📷</span>
+            {cam
+              ? `${cam.camera.kind === 'section_start' ? 'Begin traject' : cam.camera.kind === 'section_end' ? 'Einde traject' : 'Flitser'} · ${formatNavDistance(cam.distM)}`
+              : 'Trajectcontrole'}
+            {(cam?.camera.maxspeed ?? inSection?.camera.maxspeed) && (
+              <span className="flex h-6 w-6 items-center justify-center rounded-full border-[3px] border-[#e30613] bg-white text-[10px] font-extrabold">{cam?.camera.maxspeed ?? inSection?.camera.maxspeed}</span>
+            )}
+          </div>
+        )}
         {notice && <div className="w-fit rounded-full bg-[#0b7a43] px-3 py-1.5 text-sm font-semibold text-white shadow-lg">⚡ {notice}</div>}
         {(gpsError || legError) && <div className="rounded-xl bg-red-950/90 px-3 py-2 text-sm text-red-200">{gpsError ?? `${legError} Gebruik eventueel externe navigatie.`}</div>}
         {leg?.mock && <div className="rounded-xl bg-amber-950/90 px-3 py-2 text-xs text-amber-200">Mockmodus: geen echte rijroute beschikbaar.</div>}

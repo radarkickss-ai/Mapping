@@ -258,12 +258,20 @@ export default function MapHome() {
             <button className="flex w-full items-center justify-center gap-2 rounded-2xl bg-blue-600 py-4 text-[17px] font-semibold text-white active:bg-blue-700 disabled:opacity-60" disabled={!!status} onClick={() => photoRef.current?.click()}>
               <Camera size={22} /> Scan rittenlijst
             </button>
-          ) : next || stale ? (
-            <button className="flex w-full items-center justify-center gap-2 rounded-2xl bg-blue-600 py-4 text-[17px] font-semibold text-white active:bg-blue-700 disabled:opacity-60" disabled={!!status} onClick={planAndGo}>
-              <Navigation size={22} /> {status ? 'Bezig…' : mainLabel}
-            </button>
           ) : (
-            <div className="rounded-2xl bg-green-50 py-4 text-center text-[17px] font-semibold text-green-700 dark:bg-green-500/15 dark:text-green-400">🎉 Alle stops gedaan</div>
+            <div className="flex gap-2">
+              {next || stale ? (
+                <button className="flex flex-1 items-center justify-center gap-2 rounded-2xl bg-blue-600 py-4 text-[17px] font-semibold text-white active:bg-blue-700 disabled:opacity-60" disabled={!!status} onClick={planAndGo}>
+                  <Navigation size={22} /> {status ? 'Bezig…' : mainLabel}
+                </button>
+              ) : (
+                <div className="flex-1 rounded-2xl bg-green-50 py-4 text-center text-[17px] font-semibold text-green-700 dark:bg-green-500/15 dark:text-green-400">🎉 Alle stops gedaan</div>
+              )}
+              {/* Altijd bereikbaar: extra rittenlijst scannen (stops worden toegevoegd). */}
+              <button className="flex w-16 flex-col items-center justify-center rounded-2xl bg-gray-100 text-[11px] font-semibold text-blue-600 active:bg-gray-200 disabled:opacity-60 dark:bg-white/10 dark:text-blue-400" disabled={!!status} onClick={() => photoRef.current?.click()} aria-label="Rittenlijst scannen">
+                <Camera size={22} /> Scan
+              </button>
+            </div>
           )}
         </div>
 
