@@ -2,12 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { buildRouteIndex, cameraTiles, camerasOnRoute, nextCamera, parseOverpassCameras } from '../src';
 
 describe('flitsers', () => {
-  const osm = {
+  const osm: Parameters<typeof parseOverpassCameras>[0] = {
     elements: [
-      { type: 'node' as const, id: 1, lat: 52.3535, lon: 4.8951, tags: { highway: 'speed_camera', maxspeed: '50' } },
-      { type: 'node' as const, id: 2, lat: 52.36, lon: 4.9 },
-      { type: 'node' as const, id: 3, lat: 52.37, lon: 4.9 },
-      { type: 'relation' as const, id: 9, tags: { type: 'enforcement', enforcement: 'average_speed', maxspeed: '100' }, members: [{ type: 'node', ref: 2, role: 'from' }, { type: 'node', ref: 3, role: 'to' }] },
+      { type: 'node', id: 1, lat: 52.3535, lon: 4.8951, tags: { highway: 'speed_camera', maxspeed: '50' } },
+      { type: 'node', id: 2, lat: 52.36, lon: 4.9 },
+      { type: 'node', id: 3, lat: 52.37, lon: 4.9 },
+      { type: 'relation', id: 9, tags: { type: 'enforcement', enforcement: 'average_speed', maxspeed: '100' }, members: [{ type: 'node', ref: 2, role: 'from' }, { type: 'node', ref: 3, role: 'to' }] },
     ],
   };
   it('leest flitspalen en trajectcontroles', () => {

@@ -11,7 +11,7 @@ export async function POST(req: Request) {
   const parsed = geometryRequest.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return Response.json({ error: 'Ongeldige invoer.' }, { status: 400 });
   const { routing, navRouting } = services();
-  const opts = { steps: parsed.data.steps, prefer: parsed.data.prefer };
+  const opts = { steps: parsed.data.steps, prefer: parsed.data.prefer, heading: parsed.data.heading };
   try {
     // Rit naar één stop: met live verkeer (TomTom) als dat is ingesteld; valt terug op de gewone provider.
     const geo = await navRouting.route(parsed.data.points, opts).catch((e) => {

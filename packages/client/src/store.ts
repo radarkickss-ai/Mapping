@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
-  addStop, applyGeocode, resolvedToGeocode, changeStopStatus, createRoute, DEFAULT_SETTINGS, FINAL_STATUSES, moveStop, OfflineQueue, removeStop, stopFromAddress, updateStop,
+  addStop, applyGeocode, resolvedToGeocode, changeStopStatus, createRoute, DEFAULT_SETTINGS, FINAL_STATUSES, moveStop, OfflineQueue, prioritizeStop, removeStop, stopFromAddress, updateStop,
   type DeliveryStatus, type GeocodeResult, type KeyValueStore, type LatLng, type ParsedAddress, type ProofOfDelivery, type Route, type RouteEvent, type Stop, type UserSettings,
 } from '@swiftroute/core';
 import { create } from 'zustand';
@@ -42,6 +42,10 @@ export interface AppState {
   regeocodeStop(routeId: string, stopId: string, a: ParsedAddress): Promise<void>;
   deleteStop(routeId: string, stopId: string): void;
   reorderStop(routeId: string, stopId: string, newSeq: number): void;
+  /** Onderweg eerst naar deze stop (bv. in de buurt); de rest schuift op. */
+  prioritizeStop(routeId: string, stopId: string): void;
+  /** Begin- en eindstop van een rit aanpassen. */
+  setRouteEnds(routeId: string, ends: { start?: Route['start'] | null; end?: Route['end'] | null }): void;
   setRouteMode(routeId: string, mode: Route['mode']): void;
   /** Lijstvolgorde aan/uit en direct opnieuw plannen (aan = optimalisatie ongedaan maken). */
   setKeepOrder(routeId: string, keepOrder: boolean): Promise<void>;
@@ -175,6 +179,17 @@ export function createAppStore(deps: StoreDeps) {
           },
           deleteStop: (routeId, stopId) => save(removeStop(getRoute(routeId), stopId)),
           reorderStop: (routeId, stopId, newSeq) => save(moveStop(getRoute(routeId), stopId, newSeq, false)),
+          prioritizeStop: (routeId, stopId) => save(prioritizeStop(getRoute(routeId), stopId)),
+          setRouteEnds: (routeId, ends) => {
+            const r = getRoute(routeId);
+            save({
+              ...r,
+              start: ends.start === undefined ? r.start : ends.start ?? undefined,
+              end: ends.end === undefined ? r.end : ends.end ?? undefined,
+              updatedAt: new Date().toISOString(),
+              version: r.version + 1,
+            });
+          },
           setRouteMode: (routeId, mode) => save({ ...getRoute(routeId), mode, updatedAt: new Date().toISOString() }),
           setKeepOrder: async (routeId, keepOrder) => {
             const route = { ...getRoute(routeId), keepOrder, updatedAt: new Date().toISOString() };
@@ -244,7 +259,8 @@ export function createAppStore(deps: StoreDeps) {
             set((s) => ({ settings: { ...s.settings, ...patch } }));
             void offlineQueue.enqueue({ type: 'settings.upsert', entityId: 'me', payload: get().settings as unknown as Record<string, unknown> }).then(() => get().flush());
           },
-          setSettings: (settings) => set({ settings }),
+          // Begin/eindstop-voorkeuren staan (nog) alleen op dit toestel: niet overschrijven door de server.
+          setSettings: (settings) => set((s) => ({ settings: { ...settings, defaultEnd: settings.defaultEnd ?? s.settings.defaultEnd, endAtStart: settings.endAtStart ?? s.settings.endAtStart } })),
   
           flush: async () => {
             /** Afleverfoto's die offline zijn gemaakt alsnog uploaden en het bewijs bijwerken. */

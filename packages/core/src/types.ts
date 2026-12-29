@@ -212,6 +212,10 @@ export interface UserSettings {
   preferredNavigation: NavigationApp;
   defaultOptimizationMode: OptimizationMode;
   defaultStart?: Place;
+  /** Vaste eindstop (bv. depot of thuis). */
+  defaultEnd?: Place;
+  /** Rit eindigt waar hij begon (terug naar het beginpunt). */
+  endAtStart?: boolean;
   defaultServiceTimeSec: number;
   voiceGuidance: boolean;
   autoAdvance: boolean;

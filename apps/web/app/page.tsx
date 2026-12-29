@@ -3,7 +3,7 @@ import {
   formatClock, formatDistance, formatDuration, FINAL_STATUSES, nextStop, parseAddressLine, routeProgress, splitAddressText,
   type LatLng, type ParsedAddress, type Route, type Stop,
 } from '@swiftroute/core';
-import { Bot, Camera, ClipboardList, History, LayoutDashboard, Locate, Menu, Navigation, PackageCheck, Settings, X } from 'lucide-react';
+import { Bot, Camera, ClipboardList, Flag, History, House, LayoutDashboard, Locate, Menu, Navigation, PackageCheck, Settings, X } from 'lucide-react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -84,7 +84,8 @@ export default function MapHome() {
   const ensureRoute = useCallback((): Route => {
     const current = useStore.getState().routes.find((r) => r.id === useStore.getState().activeRouteId);
     if (current && !['completed', 'archived'].includes(current.status)) return current;
-    const start = me ? { label: 'Mijn locatie', lat: me.lat, lng: me.lng } : settings.defaultStart;
+    // Vaste beginstop uit Instellingen gaat voor; anders je huidige locatie.
+    const start = settings.defaultStart ?? (me ? { label: 'Mijn locatie', lat: me.lat, lng: me.lng } : undefined);
     return newRoute({ start, startTime: new Date().toISOString() });
   }, [me, newRoute, settings.defaultStart]);
 
@@ -334,6 +335,14 @@ export default function MapHome() {
           )}
 
           <ul className="divide-y divide-gray-100 dark:divide-white/10">
+            {stops.length > 0 && (
+              <li>
+                <Link href="/settings" className="flex items-center gap-3 px-4 py-2.5 text-[15px] text-gray-500 dark:text-white/55">
+                  <span className="flex h-7 w-7 items-center justify-center rounded-full bg-gray-100 dark:bg-white/10"><House size={15} /></span>
+                  <span className="min-w-0 flex-1 truncate"><span className="font-semibold text-gray-700 dark:text-white/80">Begin</span> · {route?.start?.label ?? 'Mijn locatie'}</span>
+                </Link>
+              </li>
+            )}
             {stops.map((s) => (
               <li key={s.id} className="flex items-center gap-3 px-4">
                 <button
@@ -359,6 +368,14 @@ export default function MapHome() {
                 </button>
               </li>
             ))}
+            {stops.length > 0 && (
+              <li>
+                <Link href="/settings" className="flex items-center gap-3 px-4 py-2.5 text-[15px] text-gray-500 dark:text-white/55">
+                  <span className="flex h-7 w-7 items-center justify-center rounded-full bg-gray-100 dark:bg-white/10"><Flag size={15} /></span>
+                  <span className="min-w-0 flex-1 truncate"><span className="font-semibold text-gray-700 dark:text-white/80">Eind</span> · {route?.end?.label ?? <span className="text-blue-600 dark:text-blue-400">eindstop instellen</span>}</span>
+                </Link>
+              </li>
+            )}
           </ul>
 
           <div className="space-y-1 px-4 py-3">
