@@ -139,7 +139,8 @@ export interface RoutingProvider {
   readonly isMock: boolean;
   readonly trafficAware: boolean;
   matrix(points: LatLng[], opts?: { departureTime?: Date; vehicle?: VehicleProfile }): Promise<TravelMatrix>;
-  route(points: LatLng[], opts?: { departureTime?: Date; vehicle?: VehicleProfile; steps?: boolean; prefer?: RoutePreference }): Promise<RouteGeometry>;
+  /** `heading`: rijrichting bij vertrek (0–359°), zodat de route niet begint met keren. */
+  route(points: LatLng[], opts?: { departureTime?: Date; vehicle?: VehicleProfile; steps?: boolean; prefer?: RoutePreference; heading?: number }): Promise<RouteGeometry>;
 }
 
 export class RoutingError extends Error {}
@@ -217,14 +218,16 @@ export class OsrmProvider implements RoutingProvider {
     );
   }
 
-  async route(points: LatLng[], opts: { steps?: boolean; prefer?: RoutePreference } = {}): Promise<RouteGeometry> {
+  async route(points: LatLng[], opts: { steps?: boolean; prefer?: RoutePreference; heading?: number } = {}): Promise<RouteGeometry> {
     // OSRM accepteert veel waypoints; splits grote routes in delen van 90 punten met overlap.
     const parts = points.length > 90 ? splitWithOverlap(points, 90) : [points];
     const out: RouteGeometry = { coordinates: [], distanceM: 0, durationSec: 0, steps: opts.steps ? [] : undefined };
     // Alternatieven alleen voor een rit van A naar B (navigatie); daaruit kiezen we op voorkeur.
     const alt = points.length === 2 && opts.prefer && opts.prefer !== 'fastest' ? '&alternatives=3' : '';
     for (const part of parts) {
-      const url = `${this.baseUrl}/route/v1/${this.profile}/${this.coords(part)}?overview=full&geometries=polyline6&steps=${opts.steps ? 'true' : 'false'}${alt}`;
+      // Rijrichting bij vertrek (alleen eerste deel): OSRM kiest dan een weg in die richting.
+      const bearings = opts.heading !== undefined && part === parts[0] ? `&bearings=${Math.round(opts.heading) % 360},60${';'.repeat(part.length - 1)}` : '';
+      const url = `${this.baseUrl}/route/v1/${this.profile}/${this.coords(part)}?overview=full&geometries=polyline6&steps=${opts.steps ? 'true' : 'false'}${alt}${bearings}`;
       const res = await this.fetchFn(url);
       if (!res.ok) throw new RoutingError(`OSRM route gaf status ${res.status}`);
       const body = await res.json();
@@ -555,7 +558,7 @@ export class TomTomTrafficProvider implements RoutingProvider {
     return this.base.matrix(points, opts);
   }
 
-  async route(points: LatLng[], opts: { steps?: boolean; prefer?: RoutePreference; vehicle?: VehicleProfile } = {}): Promise<RouteGeometry> {
+  async route(points: LatLng[], opts: { steps?: boolean; prefer?: RoutePreference; vehicle?: VehicleProfile; heading?: number } = {}): Promise<RouteGeometry> {
     if (points.length > 150) return this.base.route(points, opts);
     const locs = points.map((p) => `${p.lat.toFixed(6)},${p.lng.toFixed(6)}`).join(':');
     const params = new URLSearchParams({
@@ -571,6 +574,7 @@ export class TomTomTrafficProvider implements RoutingProvider {
       params.append('sectionType', 'speedLimit');
     }
     if (points.length === 2 && opts.prefer !== 'shortest') params.set('maxAlternatives', '2');
+    if (opts.heading !== undefined) params.set('vehicleHeading', String(Math.round(opts.heading) % 360));
     if (opts.vehicle?.avoidTolls) params.append('avoid', 'tollRoads');
     if (opts.vehicle?.avoidHighways) params.append('avoid', 'motorways');
     const url = (q: URLSearchParams) => `https://api.tomtom.com/routing/1/calculateRoute/${locs}/json?${q}`;

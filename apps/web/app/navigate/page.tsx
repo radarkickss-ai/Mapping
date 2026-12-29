@@ -1,9 +1,9 @@
 'use client';
 import {
-  announcementStage, buildRouteIndex, destinationSide, formatClock, formatDuration, formatNavDistance, haversineM, maneuverText, navProgress, nextStop, preferenceForMode, remainingStops, routeProgress,
+  bearingDeg, announcementStage, buildRouteIndex, destinationSide, formatClock, formatDuration, formatNavDistance, haversineM, maneuverText, navProgress, nextStop, preferenceForMode, remainingStops, routeProgress,
   significantSteps, sliceRoute, speedLimitAt, cameraTiles, camerasOnRoute, nextCamera, type CameraOnRoute, type SpeedCamera, stepPositions, type NavStep, type RouteIndex,
 } from '@swiftroute/core';
-import { Check, ExternalLink, List, LocateFixed, Volume2, VolumeX, X } from 'lucide-react';
+import { Check, ExternalLink, List, ListOrdered, LocateFixed, MapPin, Trash2, Volume2, VolumeX, X } from 'lucide-react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -47,6 +47,16 @@ export default function NavigatePage() {
   const route = useRoute();
   const settings = useStore((s) => s.settings);
   const setStatus = useStore((s) => s.setStatus);
+  const prioritize = useStore((s) => s.prioritizeStop);
+  const removeStop = useStore((s) => s.deleteStop);
+  const reoptimize = useStore((s) => s.reoptimize);
+  const [showStops, setShowStops] = useState(false);
+  const [endReached, setEndReached] = useState(false);
+  const [rerouting, setRerouting] = useState(false);
+  const lastReroute = useRef(0);
+  const prevFix = useRef<{ lat: number; lng: number } | null>(null);
+  const course = useRef<number | undefined>(undefined);
+  const wrongSince = useRef<number | null>(null);
   const [fix, setFix] = useState<Fix | null>(null);
   const [gpsError, setGpsError] = useState<string | null>(null);
   const [leg, setLeg] = useState<Leg | null>(null);
@@ -69,7 +79,16 @@ export default function NavigatePage() {
   const offSince = useRef<number | null>(null);
   const lastBearing = useRef(0);
 
-  const next = route ? nextStop(route) : undefined;
+  // Alle stops klaar en een eindstop ingesteld? Dan navigeren we daarheen.
+  const stopNext = route ? nextStop(route) : undefined;
+  const endStop = useMemo(
+    () =>
+      route?.end && !stopNext && !endReached && route.stops.some((s) => s.status !== 'pending')
+        ? ({ id: '__end', sequence: route.stops.length + 1, status: 'pending', lat: route.end.lat, lng: route.end.lng, rawAddress: route.end.label, formattedAddress: `Eindpunt · ${route.end.label}`, street: route.end.label } as unknown as NonNullable<typeof stopNext>)
+        : undefined,
+    [route?.end, stopNext, endReached, route?.stops],
+  );
+  const next = stopNext ?? endStop;
   // Stops na de huidige (voor "Daarna" en de eindtijd van de rit).
   const later = useMemo(() => (route && next ? remainingStops(route).filter((s) => s.id !== next.id && s.geocodeStatus !== 'failed') : []), [route, next]);
 
@@ -119,13 +138,13 @@ export default function NavigatePage() {
 
   // Volgende stop op "onderweg" zetten.
   useEffect(() => {
-    if (route && next && next.status !== 'en_route') void setStatus(route.id, next.id, 'en_route');
+    if (route && next && next.id !== '__end' && next.status !== 'en_route') void setStatus(route.id, next.id, 'en_route');
   }, [route, next, setStatus]);
 
   const prefer = preferenceForMode(route?.mode);
   const loadLeg = useCallback(
-    async (from: { lat: number; lng: number }, stopId: string, lat: number, lng: number): Promise<Leg> => {
-      const g = await api.geometry([from, { lat, lng }], true, prefer);
+    async (from: { lat: number; lng: number }, stopId: string, lat: number, lng: number, heading?: number): Promise<Leg> => {
+      const g = await api.geometry([from, { lat, lng }], true, prefer, heading);
       const idx = buildRouteIndex(g.coordinates);
       const steps = significantSteps(g.steps ?? []);
       return {
@@ -137,11 +156,11 @@ export default function NavigatePage() {
     [prefer],
   );
 
-  const fetchLeg = useCallback(async (from: { lat: number; lng: number }, stopId: string, lat: number, lng: number) => {
+  const fetchLeg = useCallback(async (from: { lat: number; lng: number }, stopId: string, lat: number, lng: number, heading?: number) => {
     if (fetching.current) return;
     fetching.current = true;
     try {
-      setLeg(await loadLeg(from, stopId, lat, lng));
+      setLeg(await loadLeg(from, stopId, lat, lng, heading));
       segHint.current = 0;
       spoken.current.clear();
       offSince.current = null;
@@ -150,13 +169,14 @@ export default function NavigatePage() {
       setLegError((e as Error).message);
     } finally {
       fetching.current = false;
+      setRerouting(false);
     }
   }, [loadLeg]);
 
   // Rit ophalen bij een nieuwe bestemming. In demo-modus vertrekken we vanaf de startlocatie.
   const origin = fix ?? (demo && route?.start ? { lat: route.start.lat, lng: route.start.lng } : null);
   useEffect(() => {
-    if (origin && next?.lat !== undefined && leg?.forStopId !== next.id) void fetchLeg(origin, next.id, next.lat, next.lng!);
+    if (origin && next?.lat !== undefined && leg?.forStopId !== next.id) void fetchLeg(origin, next.id, next.lat, next.lng!, course.current);
   }, [origin, next, leg?.forStopId, fetchLeg]);
 
   // Demo: rijd de route virtueel af (~40 km/u), handig om de navigatie te bekijken zonder te rijden.
@@ -188,11 +208,20 @@ export default function NavigatePage() {
   // Positie op de weg "vastklikken" en rijrichting bepalen (zoals navigatie-apps).
   const position = useMemo(() => {
     if (!fix) return null;
-    const onRoad = progress && progress.offRouteM < 30;
-    const moving = (fix.speed ?? 0) > 1.5;
+    // Werkelijke rijrichting: GPS-koers, anders uit de laatste verplaatsing (≥ 6 m).
+    const prev = prevFix.current;
+    if (!prev || haversineM(prev, fix) >= 6) {
+      if (prev) course.current = bearingDeg(prev, fix);
+      prevFix.current = { lat: fix.lat, lng: fix.lng };
+    }
+    const moving = (fix.speed ?? 0) > 1.5 || (fix.speed == null && course.current !== undefined);
+    const heading = fix.heading != null && !Number.isNaN(fix.heading) && (fix.speed ?? 0) > 1.5 ? fix.heading : course.current;
+    // Rijd je tegen de route in (verkeerde kant op)? Dan niet vastklikken en de kaart niet met de route mee laten draaien.
+    const against = !!progress && moving && heading !== undefined && Math.abs(((heading - progress.bearing + 540) % 360) - 180) > 110;
+    const onRoad = progress && progress.offRouteM < 30 && !against;
     let bearing = lastBearing.current;
     if (onRoad) bearing = progress!.bearing;
-    else if (moving && fix.heading != null && !Number.isNaN(fix.heading)) bearing = fix.heading;
+    else if (moving && heading !== undefined) bearing = heading;
     lastBearing.current = bearing;
     return onRoad
       ? { ...progress!.point, bearing, along: progress!.alongM, speed: fix.speed }
@@ -280,20 +309,31 @@ export default function NavigatePage() {
     return () => clearTimeout(t);
   }, [notice]);
 
-  // Afwijken van de route → na 8 s opnieuw berekenen.
+  // Afwijken van de route → snel opnieuw berekenen (zoals Google Maps), in je huidige rijrichting.
   useEffect(() => {
-    if (!progress || !fix || !next || next.lat === undefined || leg?.mock) return;
-    const threshold = 45 + Math.min(60, fix.accuracy ?? 0);
-    if (progress.offRouteM <= threshold) {
-      offSince.current = null;
-      return;
-    }
-    offSince.current ??= Date.now();
-    if (Date.now() - offSince.current > 8000) {
-      if (voice) speak('Route wordt herberekend');
-      void fetchLeg(fix, next.id, next.lat, next.lng!);
-    }
-  }, [progress, fix, next, leg?.mock, voice, fetchLeg]);
+    if (!progress || !fix || !next || next.lat === undefined || leg?.mock || demo) return;
+    const now = Date.now();
+    const threshold = 25 + Math.min(40, fix.accuracy ?? 0);
+    const off = progress.offRouteM > threshold;
+    // Verkeerde kant op: rijden tegen de routerichting in (na de eerste 15 s van een nieuwe route).
+    const moving = (fix.speed ?? 0) > 2 || (fix.speed == null && course.current !== undefined);
+    const against = moving && course.current !== undefined && Math.abs(((course.current - progress.bearing + 540) % 360) - 180) > 120 && now - (leg?.fetchedAt ?? 0) > 15_000;
+    if (!off) offSince.current = null;
+    else offSince.current ??= now;
+    if (!against) wrongSince.current = null;
+    else wrongSince.current ??= now;
+    const due =
+      (off && (now - offSince.current! > 2500 || progress.offRouteM > threshold * 2.5)) ||
+      (against && now - wrongSince.current! > 4000);
+    if (!due || now - lastReroute.current < 6000 || fetching.current) return;
+    lastReroute.current = now;
+    offSince.current = null;
+    wrongSince.current = null;
+    setRerouting(true);
+    if (voice) speak('Route wordt herberekend');
+    const heading = fix.heading != null && !Number.isNaN(fix.heading) && (fix.speed ?? 0) > 1.5 ? fix.heading : course.current;
+    void fetchLeg(fix, next.id, next.lat, next.lng!, heading);
+  }, [progress, fix, next, leg?.mock, leg?.fetchedAt, demo, voice, fetchLeg]);
 
   // Flitsers (vaste flitspalen + trajectcontroles uit OpenStreetMap), zoals Flitsmeister.
   const [cams, setCams] = useState<CameraOnRoute[]>([]);
@@ -335,6 +375,31 @@ export default function NavigatePage() {
     speak(`${what} over ${Math.max(50, Math.round(cam.distM / 50) * 50)} meter${cam.camera.maxspeed ? `, maximaal ${cam.camera.maxspeed}` : ''}`);
   }, [cam, voice]);
 
+  // Openstaande stops met afstand vanaf je positie (voor het stops-paneel en "in de buurt").
+  const openList = useMemo(() => {
+    if (!route) return [];
+    return remainingStops(route)
+      .filter((s) => s.lat !== undefined && s.geocodeStatus !== 'failed')
+      .map((s) => ({ stop: s, distM: fix ? haversineM(fix, { lat: s.lat!, lng: s.lng! }) : undefined }));
+  }, [route, fix]);
+  const nearby = useMemo(() => openList.filter((x) => x.stop.id !== next?.id && x.distM !== undefined && x.distM < 250), [openList, next?.id]);
+  const [sortNear, setSortNear] = useState(false);
+  const goNow = (stopId: string) => {
+    if (!route) return;
+    prioritize(route.id, stopId);
+    setLeg(null);
+    setShowStops(false);
+    setFollow(true);
+    setOverview(false);
+    // Tijden van de rest bijwerken vanaf hier (volgorde van de rest blijft zoveel mogelijk staan).
+    if (fix) void reoptimize(route.id, { lat: fix.lat, lng: fix.lng }).catch(() => undefined);
+  };
+  const dropStop = (stopId: string, label: string) => {
+    if (!route || !confirm(`${label} uit de rit verwijderen?`)) return;
+    removeStop(route.id, stopId);
+    if (stopId === next?.id) setLeg(null);
+  };
+
   if (!route?.metrics) {
     return (
       <div className="flex min-h-dvh items-center justify-center p-6">
@@ -371,6 +436,10 @@ export default function NavigatePage() {
 
 
   const complete = async (status: 'delivered' | 'not_home' | 'retry') => {
+    if (next.id === '__end') {
+      setEndReached(true);
+      return;
+    }
     await setStatus(route.id, next.id, status);
     setLeg(null);
     setFollow(true);
@@ -455,6 +524,12 @@ export default function NavigatePage() {
             )}
           </div>
         )}
+        {rerouting && <div className="w-fit rounded-full bg-[#2f7cf6] px-3 py-1.5 text-sm font-semibold text-white shadow-lg">↻ Route herberekenen…</div>}
+        {nearby.length > 0 && !arrived && (
+          <button onClick={() => { setSortNear(true); setShowStops(true); }} className="flex w-fit items-center gap-1.5 rounded-full bg-white px-3 py-1.5 text-sm font-semibold text-ink-900 shadow-lg dark:bg-[#2c2c2e] dark:text-white">
+            <MapPin size={15} className="text-[#2f7cf6]" /> {nearby.length} {nearby.length === 1 ? 'stop' : 'stops'} in de buurt
+          </button>
+        )}
         {notice && <div className="w-fit rounded-full bg-[#0b7a43] px-3 py-1.5 text-sm font-semibold text-white shadow-lg">⚡ {notice}</div>}
         {(gpsError || legError) && <div className="rounded-xl bg-red-950/90 px-3 py-2 text-sm text-red-200">{gpsError ?? `${legError} Gebruik eventueel externe navigatie.`}</div>}
         {leg?.mock && <div className="rounded-xl bg-amber-950/90 px-3 py-2 text-xs text-amber-200">Mockmodus: geen echte rijroute beschikbaar.</div>}
@@ -465,6 +540,9 @@ export default function NavigatePage() {
       <div className="absolute right-3 z-10 flex flex-col gap-2" style={{ bottom: arrived ? 300 : 200 }}>
         <button onClick={() => setVoice((v) => !v)} className="rounded-full bg-white p-3 text-ink-900 shadow-xl dark:bg-[#2c2c2e] dark:text-white" aria-label="Spraak aan/uit">
           {voice ? <Volume2 size={20} /> : <VolumeX size={20} />}
+        </button>
+        <button onClick={() => { setSortNear(false); setShowStops(true); }} className="rounded-full bg-white p-3 text-ink-900 shadow-xl dark:bg-[#2c2c2e] dark:text-white" aria-label="Stops beheren">
+          <ListOrdered size={20} />
         </button>
         <button onClick={() => setOverview((o) => !o)} className={`rounded-full p-3 shadow-xl ${overview ? 'bg-[#2f7cf6] text-white' : 'bg-white text-ink-900 dark:bg-[#2c2c2e] dark:text-white'}`} aria-label="Overzicht">
           <List size={20} />
@@ -498,6 +576,41 @@ export default function NavigatePage() {
         </div>
       )}
 
+      {showStops && (
+        <div className="absolute inset-0 z-30 flex flex-col justify-end bg-black/40" onClick={() => setShowStops(false)}>
+          <div className="max-h-[75dvh] overflow-hidden rounded-t-3xl bg-white text-ink-900 shadow-2xl dark:bg-[#1c1c1e] dark:text-white" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center gap-2 border-b border-black/10 px-4 py-3 dark:border-white/10">
+              <div className="flex-1 text-lg font-bold">Stops ({openList.length})</div>
+              <div className="grid grid-cols-2 gap-1 rounded-lg bg-black/5 p-0.5 text-xs dark:bg-white/10">
+                {([[false, 'Volgorde'], [true, 'Dichtbij']] as const).map(([v, l]) => (
+                  <button key={l} onClick={() => setSortNear(v)} className={`rounded-md px-2.5 py-1 ${sortNear === v ? 'bg-white font-semibold shadow dark:bg-white/20' : 'text-black/55 dark:text-white/55'}`}>{l}</button>
+                ))}
+              </div>
+              <button onClick={() => setShowStops(false)} className="rounded-full bg-black/5 p-2 dark:bg-white/10" aria-label="Sluiten"><X size={18} /></button>
+            </div>
+            <ul className="max-h-[62dvh] divide-y divide-black/5 overflow-y-auto pb-[env(safe-area-inset-bottom)] dark:divide-white/10">
+              {(sortNear ? [...openList].sort((a, b) => (a.distM ?? 1e9) - (b.distM ?? 1e9)) : openList).map(({ stop: s, distM }) => {
+                const label = s.formattedAddress ?? s.rawAddress;
+                const isNext = s.id === next?.id;
+                return (
+                  <li key={s.id} className={`flex items-center gap-3 px-4 py-2.5 ${isNext ? 'bg-[#2f7cf6]/10' : ''}`}>
+                    <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-bold ${isNext ? 'bg-[#2f7cf6] text-white' : 'bg-black/5 dark:bg-white/10'}`}>{s.sequence}</span>
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-[15px] font-semibold">{label}</div>
+                      <div className="text-xs text-black/50 dark:text-white/50">{isNext ? 'Nu onderweg' : distM !== undefined ? `${formatNavDistance(distM)} hiervandaan` : ''}</div>
+                    </div>
+                    {!isNext && (
+                      <button onClick={() => goNow(s.id)} className="rounded-full bg-[#2f7cf6] px-3 py-1.5 text-sm font-semibold text-white">Nu</button>
+                    )}
+                    <button onClick={() => dropStop(s.id, label)} className="rounded-full p-2 text-black/35 hover:text-red-500 dark:text-white/40" aria-label={`Verwijder ${label}`}><Trash2 size={18} /></button>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        </div>
+      )}
+
       {/* Onderbalk: aankomsttijd zoals Google/Apple, plus afleveren */}
       <div className="absolute inset-x-0 bottom-0 z-10 rounded-t-3xl bg-white dark:bg-[#1c1c1e] dark:text-white px-4 pb-[max(14px,env(safe-area-inset-bottom))] pt-3 text-ink-900 shadow-[0_-8px_30px_rgba(0,0,0,0.35)]">
         <div className="flex items-center gap-3">
@@ -525,7 +638,9 @@ export default function NavigatePage() {
           </div>
         )}
         {next.notes && <div className="mt-1 truncate text-center text-sm text-amber-700">📝 {next.notes}</div>}
-        {arrived ? (
+        {next.id === '__end' ? (
+          <button className="btn mt-3 w-full bg-[#0b7a43] py-4 text-xl text-white" onClick={() => complete('delivered')}><Check size={24} /> RIT AFGEROND</button>
+        ) : arrived ? (
           <div className="mt-3 space-y-2">
             <button className="btn w-full bg-[#0b7a43] py-4 text-xl text-white" onClick={() => complete('delivered')}><Check size={24} /> AFGELEVERD</button>
             <div className="grid grid-cols-2 gap-2">

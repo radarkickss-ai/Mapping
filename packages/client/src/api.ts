@@ -84,8 +84,8 @@ export function createApi(opts: { baseUrl: string; getAccessToken: () => Promise
     place: (id: string) => call<{ result: GeocodeResult }>(`/api/place?id=${encodeURIComponent(id)}`),
     optimize: (route: Route, options: { reoptimize?: boolean; origin?: { lat: number; lng: number }; departure?: string; geometry?: boolean } = {}) =>
       call<OptimizeReply>('/api/optimize', { route, options }),
-    geometry: (points: { lat: number; lng: number }[], steps = true, prefer?: 'fastest' | 'shortest' | 'balanced') =>
-      call<GeometryReply>('/api/geometry', { points, steps, prefer }),
+    geometry: (points: { lat: number; lng: number }[], steps = true, prefer?: 'fastest' | 'shortest' | 'balanced', heading?: number) =>
+      call<GeometryReply>('/api/geometry', { points, steps, prefer, heading }),
     assistant: (question: string, route?: Route) => call<AssistantReply>('/api/assistant', { question, route }),
     /** Foto's (base64, zonder data:-prefix) van een rittenlijst uitlezen. */
     scan: (images: { mediaType: 'image/jpeg' | 'image/png' | 'image/webp'; data: string }[], code?: string) =>

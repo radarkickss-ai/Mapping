@@ -160,3 +160,15 @@ describe('TomTom maximumsnelheid', () => {
     expect(r.speedLimits).toBeUndefined();
   });
 });
+
+describe('rijrichting bij herberekenen', () => {
+  it('TomTom krijgt vehicleHeading mee', async () => {
+    let url = '';
+    const f: FetchLike = async (u) => {
+      url = u;
+      return { ok: true, status: 200, json: async () => ({ routes: [{ summary: { lengthInMeters: 10, travelTimeInSeconds: 2 }, legs: [{ points: [{ latitude: 52.37, longitude: 4.9 }, { latitude: 52.371, longitude: 4.9 }] }] }] }) } as Awaited<ReturnType<FetchLike>>;
+    };
+    await new TomTomTrafficProvider('k', new MockRoutingProvider(), f).route([{ lat: 52.37, lng: 4.9 }, { lat: 52.371, lng: 4.9 }], { heading: 183.6 });
+    expect(url).toContain('vehicleHeading=184');
+  });
+});

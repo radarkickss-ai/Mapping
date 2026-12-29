@@ -15,7 +15,7 @@ export function createRoute(input: { userId: string; name?: string; mode?: Optim
     mode: input.mode ?? settings.defaultOptimizationMode,
     status: 'draft',
     start: input.start ?? settings.defaultStart,
-    end: input.end,
+    end: input.end ?? (settings.endAtStart ? (input.start ?? settings.defaultStart) : settings.defaultEnd),
     startTime: input.startTime ?? now,
     vehicle: settings.vehicle,
     breaks: settings.breaks,
@@ -200,4 +200,23 @@ export function moveStop(route: Route, stopId: string, newSequence: number, lock
   const [s] = ordered.splice(idx, 1);
   ordered.splice(Math.max(0, Math.min(ordered.length, newSequence - 1)), 0, { ...s, locked: lock || s.locked });
   return { ...route, stops: ordered.map((x, i) => ({ ...x, sequence: i + 1 })), updatedAt: nowIso(), version: route.version + 1 };
+}
+
+/**
+ * Onderweg eerst naar een andere stop (bv. een stop in de buurt): die stop wordt de volgende,
+ * de stop waar je naartoe reed schuift één plek op. Afgeronde stops blijven staan.
+ */
+export function prioritizeStop(route: Route, stopId: string): Route {
+  const ordered = orderedStops(route);
+  const target = ordered.find((s) => s.id === stopId);
+  const firstOpen = ordered.find((s) => !FINAL_STATUSES.includes(s.status));
+  if (!target || !firstOpen || FINAL_STATUSES.includes(target.status)) return route;
+  const moved = moveStop(route, stopId, firstOpen.sequence, false);
+  const now = nowIso();
+  return {
+    ...moved,
+    stops: moved.stops.map((s) =>
+      s.id === stopId ? { ...s, status: 'en_route' as const, updatedAt: now } : s.status === 'en_route' ? { ...s, status: 'pending' as const, updatedAt: now } : s,
+    ),
+  };
 }

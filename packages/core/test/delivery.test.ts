@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   aggregateStats, answerQuestion, changeStopStatus, classifyIntent, detectDeviation, findClusters, hasArrived, MemoryStore, navigationUrl,
-  nextStop, OfflineQueue, planRoute, resolveStopConflict, routeProgress, type Mutation, type SyncOutcome,
+  createRoute, DEFAULT_SETTINGS, nextStop, OfflineQueue, planRoute, prioritizeStop, resolveStopConflict, routeProgress, type Mutation, type SyncOutcome,
 } from '../src';
 import { buildRoute, mockMatrixFor } from './fixtures';
 
@@ -175,5 +175,29 @@ describe('Smart Delivery AI', () => {
     const clusters = findClusters(route.stops, 150);
     expect(clusters.length).toBeGreaterThan(0);
     for (const c of clusters) expect(c.stops.length).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe('onderweg stops aanpassen', () => {
+  it('eerst naar een stop in de buurt: wordt de volgende, oude bestemming schuift op', async () => {
+    let route = await optimized(5);
+    route = changeStopStatus(route, nextStop(route)!.id, 'delivered').route; // stop 1 klaar, stop 2 onderweg
+    const was = nextStop(route)!;
+    const ordered = [...route.stops].sort((a, b) => a.sequence - b.sequence);
+    const pick = ordered[4];
+    route = prioritizeStop(route, pick.id);
+    const now = nextStop(route)!;
+    expect(now.id).toBe(pick.id);
+    expect(now.sequence).toBe(2);
+    expect(route.stops.find((s) => s.id === was.id)).toMatchObject({ status: 'pending', sequence: 3 });
+    expect(route.stops.filter((s) => s.status === 'en_route')).toHaveLength(1);
+    expect(route.stops.find((s) => s.sequence === 1)?.status).toBe('delivered');
+  });
+  it('standaard eindstop: vast adres of terug naar begin', () => {
+    const start = { label: 'Depot', lat: 52.3, lng: 4.9 };
+    const end = { label: 'Thuis', lat: 52.4, lng: 4.8 };
+    expect(createRoute({ userId: 'u', settings: { ...DEFAULT_SETTINGS, defaultStart: start, defaultEnd: end } }).end).toEqual(end);
+    expect(createRoute({ userId: 'u', settings: { ...DEFAULT_SETTINGS, defaultStart: start, defaultEnd: end, endAtStart: true } }).end).toEqual(start);
+    expect(createRoute({ userId: 'u', settings: DEFAULT_SETTINGS }).end).toBeUndefined();
   });
 });

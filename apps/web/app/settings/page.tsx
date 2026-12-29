@@ -12,6 +12,14 @@ const VEHICLES: [VehicleType, string][] = [['van', 'Bestelbus'], ['car', 'Auto']
 export default function SettingsPage() {
   const settings = useStore((s) => s.settings);
   const update = useStore((s) => s.updateSettings);
+  const activeRoute = useStore((s) => s.routes.find((r) => r.id === s.activeRouteId));
+  const setRouteEnds = useStore((s) => s.setRouteEnds);
+  // Nieuwe begin/eindstop ook toepassen op de rit die nog niet begonnen is.
+  const applyToActive = (ends: Parameters<typeof setRouteEnds>[1]) => {
+    if (activeRoute && activeRoute.status === 'draft' && !activeRoute.stops.some((x) => x.status !== 'pending')) setRouteEnds(activeRoute.id, ends);
+  };
+  const endMode: 'none' | 'start' | 'custom' = settings.endAtStart ? 'start' : settings.defaultEnd ? 'custom' : 'none';
+  const [customEnd, setCustomEnd] = useState(endMode === 'custom');
   const { theme } = useMapTheme();
   const scanOrder = useScanOrder();
   const [cfg, setCfg] = useState<ServerConfig | null>(null);
@@ -26,8 +34,10 @@ export default function SettingsPage() {
     try {
       const { results } = await api.geocode([parseAddressLine(text)]);
       if (results[0].status === 'failed') throw new Error('Adres niet gevonden.');
-      update({ defaultStart: { label: results[0].formattedAddress || text, lat: results[0].lat, lng: results[0].lng } });
-      setMsg('Standaard startlocatie opgeslagen.');
+      const place = { label: results[0].formattedAddress || text, lat: results[0].lat, lng: results[0].lng };
+      update({ defaultStart: place });
+      applyToActive({ start: place, ...(settings.endAtStart ? { end: place } : {}) });
+      setMsg('Beginstop opgeslagen.');
     } catch (e) {
       setError((e as Error).message);
     }
@@ -78,7 +88,7 @@ export default function SettingsPage() {
             </select>
           </div>
           <div>
-            <label className="label">Standaard startlocatie</label>
+            <label className="label">Beginstop</label>
             <AddressAutocomplete
               key={settings.defaultStart?.label ?? 'none'}
               defaultValue={settings.defaultStart?.label ?? ''}
@@ -88,14 +98,64 @@ export default function SettingsPage() {
               onSelect={async (a, label) => {
                 setError(null);
                 if (a.resolved) {
-                  update({ defaultStart: { label: a.resolved.formattedAddress, lat: a.resolved.lat, lng: a.resolved.lng } });
-                  setMsg('Standaard startlocatie opgeslagen.');
+                  const place = { label: a.resolved.formattedAddress, lat: a.resolved.lat, lng: a.resolved.lng };
+                  update({ defaultStart: place });
+                  applyToActive({ start: place, ...(settings.endAtStart ? { end: place } : {}) });
+                  setMsg('Beginstop opgeslagen.');
                 } else {
                   setStartText(label);
                   await saveStart(label);
                 }
               }}
             />
+          </div>
+          <p className="-mt-2 text-xs text-white/40">Leeg laten = je rit begint op je huidige locatie.{settings.defaultStart && <button className="ml-2 underline" onClick={() => { update({ defaultStart: undefined }); setMsg('Beginstop gewist: je huidige locatie wordt gebruikt.'); }}>Wissen</button>}</p>
+          <div>
+            <label className="label">Eindstop</label>
+            <div className="grid grid-cols-3 gap-1 rounded-xl bg-white/5 p-1 text-sm">
+              {([['none', 'Geen'], ['start', 'Terug naar begin'], ['custom', 'Ander adres']] as const).map(([k, l]) => (
+                <button
+                  key={k}
+                  onClick={() => {
+                    setCustomEnd(k === 'custom');
+                    if (k === 'none') { update({ endAtStart: false, defaultEnd: undefined }); applyToActive({ end: null }); setMsg('Geen eindstop.'); }
+                    if (k === 'start') { update({ endAtStart: true }); applyToActive({ end: activeRoute?.start ?? settings.defaultStart ?? null }); setMsg('Je rit eindigt weer bij je beginstop.'); }
+                    if (k === 'custom') update({ endAtStart: false });
+                  }}
+                  className={`rounded-lg py-2 ${(customEnd ? 'custom' : endMode) === k ? 'bg-neon-500 font-semibold text-ink-900' : 'text-white/60'}`}
+                >
+                  {l}
+                </button>
+              ))}
+            </div>
+            {customEnd && (
+              <div className="mt-2">
+                <AddressAutocomplete
+                  key={settings.defaultEnd?.label ?? 'none-end'}
+                  defaultValue={settings.defaultEnd?.label ?? ''}
+                  clearOnSelect={false}
+                  placeholder="Adres eindstop (bv. depot of thuis)"
+                  submitLabel="Opslaan"
+                  onSelect={async (a, label) => {
+                    setError(null);
+                    try {
+                      let place = a.resolved ? { label: a.resolved.formattedAddress, lat: a.resolved.lat, lng: a.resolved.lng } : undefined;
+                      if (!place) {
+                        const { results } = await api.geocode([parseAddressLine(label)]);
+                        if (results[0].status === 'failed') throw new Error('Adres niet gevonden.');
+                        place = { label: results[0].formattedAddress || label, lat: results[0].lat, lng: results[0].lng };
+                      }
+                      update({ defaultEnd: place, endAtStart: false });
+                      applyToActive({ end: place });
+                      setMsg('Eindstop opgeslagen.');
+                    } catch (e) {
+                      setError((e as Error).message);
+                    }
+                  }}
+                />
+              </div>
+            )}
+            <p className="mt-1 text-xs text-white/40">Na je laatste stop navigeert de app hierheen, en de planning rekent de terugrit mee.</p>
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
