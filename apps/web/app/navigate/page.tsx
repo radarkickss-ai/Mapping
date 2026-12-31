@@ -1,6 +1,6 @@
 'use client';
 import {
-  bearingDeg, announcementStage, buildRouteIndex, destinationSide, formatClock, formatDuration, formatNavDistance, haversineM, maneuverText, navProgress, nextStop, preferenceForMode, remainingStops, routeProgress,
+  bearingDeg, liveSchedule, announcementStage, buildRouteIndex, destinationSide, formatClock, formatDuration, formatNavDistance, haversineM, maneuverText, navProgress, nextStop, preferenceForMode, remainingStops, routeProgress,
   significantSteps, sliceRoute, speedLimitAt, cameraTiles, camerasOnRoute, nextCamera, type CameraOnRoute, type SpeedCamera, stepPositions, type NavStep, type RouteIndex,
 } from '@swiftroute/core';
 import { Check, ExternalLink, List, ListOrdered, LocateFixed, MapPin, Trash2, Volume2, VolumeX, X } from 'lucide-react';
@@ -131,7 +131,7 @@ export default function NavigatePage() {
         setFix({ lat: p.coords.latitude, lng: p.coords.longitude, accuracy: p.coords.accuracy, heading: p.coords.heading, speed: p.coords.speed, t: Date.now() });
       },
       (e) => setGpsError(e.code === 1 ? 'Geef toestemming voor locatie om te navigeren.' : 'GPS-signaal niet beschikbaar.'),
-      { enableHighAccuracy: true, maximumAge: 1000, timeout: 20000 },
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 },
     );
     return () => navigator.geolocation.clearWatch(id);
   }, [demo]);
@@ -199,8 +199,11 @@ export default function NavigatePage() {
   const progress = useMemo(() => {
     if (!fix || !leg || leg.coords.length < 2) return null;
     const p = navProgress(fix, leg.idx, leg.stepAlong, segHint.current);
-    return p;
-  }, [fix, leg]);
+    // GPS loopt ±1 s achter: afstanden zoveel korter, zodat aanwijzingen en "aangekomen" op tijd komen.
+    const v = fix.speed ?? 0;
+    const lead = v > 1 && !demo ? Math.min(30, v * (1 + (Date.now() - fix.t) / 1000)) : 0;
+    return { ...p, leadM: lead, alongM: p.alongM + lead, distToNextM: Math.max(0, p.distToNextM - lead), remainingM: Math.max(0, p.remainingM - lead) };
+  }, [fix, leg, demo]);
   useEffect(() => {
     if (progress) segHint.current = progress.segment;
   }, [progress]);
@@ -224,8 +227,8 @@ export default function NavigatePage() {
     else if (moving && heading !== undefined) bearing = heading;
     lastBearing.current = bearing;
     return onRoad
-      ? { ...progress!.point, bearing, along: progress!.alongM, speed: fix.speed }
-      : { lat: fix.lat, lng: fix.lng, bearing, along: progress?.alongM, speed: fix.speed };
+      ? { ...progress!.point, bearing, along: progress!.alongM - progress!.leadM, speed: fix.speed }
+      : { lat: fix.lat, lng: fix.lng, bearing, along: progress ? progress.alongM - progress.leadM : undefined, speed: fix.speed };
   }, [fix, progress]);
 
   const step = progress && leg && progress.nextStep >= 0 ? leg.steps[progress.nextStep] : undefined;
@@ -426,9 +429,9 @@ export default function NavigatePage() {
   const remainingM = progress?.remainingM ?? leg?.distanceM;
   const remainingSec = leg && remainingM !== undefined && leg.distanceM > 0 ? leg.durationSec * (remainingM / leg.distanceM) : undefined;
   const eta = remainingSec !== undefined ? new Date(Date.now() + remainingSec * 1000) : next.eta ? new Date(next.eta) : undefined;
-  // Eindtijd rit: geplande aankomst laatste stop, verschoven met hoe ver je nu voor/achter loopt.
-  const lastEta = later.length ? later[later.length - 1].eta : undefined;
-  const finishAt = lastEta && eta && next.eta ? new Date(new Date(lastEta).getTime() + (eta.getTime() - new Date(next.eta).getTime())) : lastEta ? new Date(lastEta) : undefined;
+  // Live tijden: volgende stop op de echte aankomsttijd (live verkeer), daarna rijtijden + geleerde tijd per stop.
+  const sched = next.id === '__end' ? undefined : liveSchedule(route, { nextStopId: next.id, nextArrival: remainingSec !== undefined ? eta : undefined, defaultServiceSec: settings.defaultServiceTimeSec });
+  const finishAt = next.id === '__end' ? eta : sched?.finish;
   const speedKmh = fix?.speed != null && fix.speed >= 0 ? Math.round(fix.speed * 3.6) : null;
   // Maximumsnelheid op dit stuk weg (TomTom), zoals Google Maps; rood bij duidelijk te hard.
   const limitKmh = progress ? speedLimitAt(leg?.speedLimits, progress.segment) : undefined;
@@ -597,7 +600,7 @@ export default function NavigatePage() {
                     <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-bold ${isNext ? 'bg-[#2f7cf6] text-white' : 'bg-black/5 dark:bg-white/10'}`}>{s.sequence}</span>
                     <div className="min-w-0 flex-1">
                       <div className="truncate text-[15px] font-semibold">{label}</div>
-                      <div className="text-xs text-black/50 dark:text-white/50">{isNext ? 'Nu onderweg' : distM !== undefined ? `${formatNavDistance(distM)} hiervandaan` : ''}</div>
+                      <div className="text-xs text-black/50 dark:text-white/50">{[isNext ? 'Nu onderweg' : distM !== undefined ? `${formatNavDistance(distM)} hiervandaan` : '', sched?.etas.get(s.id) ? `±${formatClock(sched.etas.get(s.id)!)}` : ''].filter(Boolean).join(' · ')}</div>
                     </div>
                     {!isNext && (
                       <button onClick={() => goNow(s.id)} className="rounded-full bg-[#2f7cf6] px-3 py-1.5 text-sm font-semibold text-white">Nu</button>
