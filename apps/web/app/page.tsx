@@ -1,6 +1,6 @@
 'use client';
 import {
-  formatClock, formatDistance, formatDuration, FINAL_STATUSES, nextStop, parseAddressLine, routeProgress, splitAddressText,
+  liveSchedule, formatClock, formatDistance, formatDuration, FINAL_STATUSES, nextStop, parseAddressLine, routeProgress, splitAddressText,
   type LatLng, type ParsedAddress, type Route, type Stop,
 } from '@swiftroute/core';
 import { Bot, Camera, ClipboardList, Flag, History, House, LayoutDashboard, Locate, Menu, Navigation, PackageCheck, Settings, X } from 'lucide-react';
@@ -144,6 +144,18 @@ export default function MapHome() {
   };
 
   const stops = useMemo(() => (route ? [...route.stops].sort((a, b) => a.sequence - b.sequence) : []), [route]);
+  // Rit bezig: tijden live doorrekenen (achterstand/voorsprong en je echte tijd per stop), elke minuut bijgewerkt.
+  const [minute, setMinute] = useState(0);
+  useEffect(() => {
+    const id = setInterval(() => setMinute((m) => m + 1), 60_000);
+    return () => clearInterval(id);
+  }, []);
+  const live = useMemo(() => {
+    if (!route?.metrics || !route.stops.some((s) => s.status !== 'pending')) return undefined;
+    return liveSchedule(route, { defaultServiceSec: settings.defaultServiceTimeSec });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [route, settings.defaultServiceTimeSec, minute]);
+  const etaOf = (s: { id: string; eta?: string }) => live?.etas.get(s.id) ?? (s.eta ? new Date(s.eta) : undefined);
   const openStops = stops.filter((s) => !FINAL_STATUSES.includes(s.status));
   const failed = stops.filter((s) => s.geocodeStatus === 'failed');
   const stale = needsOptimize(route);
@@ -249,7 +261,7 @@ export default function MapHome() {
             {!stops.length
               ? 'Typ adressen hierboven, of scan je rittenlijst.'
               : route?.metrics && !stale
-                ? `${formatDuration(route.metrics.totalDurationSec)} · ${formatDistance(route.metrics.totalDistanceM)} · klaar ± ${formatClock(route.metrics.endTime)}`
+                ? `${formatDuration(route.metrics.totalDurationSec)} · ${formatDistance(route.metrics.totalDistanceM)} · klaar ± ${formatClock(live?.finish ?? route.metrics.endTime)}`
                 : 'Nog niet gepland'}
           </div>
         </div>
@@ -308,7 +320,7 @@ export default function MapHome() {
             <div className="mx-4 mb-3 space-y-3 rounded-2xl bg-gray-50 p-3.5 dark:bg-white/5">
               <div className="flex items-start gap-2">
                 <div className="min-w-0 flex-1">
-                  <div className="text-xs text-gray-500 dark:text-white/50">Stop {selectedStop.sequence}{selectedStop.eta ? ` · aankomst ${formatClock(selectedStop.eta)}` : ''}</div>
+                  <div className="text-xs text-gray-500 dark:text-white/50">Stop {selectedStop.sequence}{etaOf(selectedStop) ? ` · aankomst ±${formatClock(etaOf(selectedStop)!)}` : ''}</div>
                   <div className="font-semibold">{selectedStop.formattedAddress ?? selectedStop.rawAddress}</div>
                 </div>
                 <button onClick={() => setSelected(undefined)} className="text-gray-400 dark:text-white/40" aria-label="Sluiten"><X size={18} /></button>
@@ -358,7 +370,7 @@ export default function MapHome() {
                   <span className="min-w-0 flex-1">
                     <span className={`block truncate text-[16px] ${FINAL_STATUSES.includes(s.status) ? 'text-gray-400 line-through dark:text-white/35' : ''}`}>{s.formattedAddress ?? s.rawAddress}</span>
                     <span className="block truncate text-[13px] text-gray-500 dark:text-white/50">
-                      {s.geocodeStatus === 'failed' ? 'Niet gevonden, tik om te verbeteren' : s.eta && !FINAL_STATUSES.includes(s.status) ? `Aankomst ${formatClock(s.eta)}` : ''}
+                      {s.geocodeStatus === 'failed' ? 'Niet gevonden, tik om te verbeteren' : etaOf(s) && !FINAL_STATUSES.includes(s.status) ? `Aankomst ±${formatClock(etaOf(s)!)}` : ''}
                       {s.notes ? ` · ${s.notes}` : ''}
                     </span>
                   </span>

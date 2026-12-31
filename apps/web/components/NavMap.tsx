@@ -1,8 +1,8 @@
 'use client';
-import { relativeAngle, STATUS_COLORS, type Route } from '@swiftroute/core';
+import { bearingDeg, buildRouteIndex, pointAlong, relativeAngle, STATUS_COLORS, type Route, type RouteIndex } from '@swiftroute/core';
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { addNightBuildings3d, brightenDarkRoads } from '@/lib/mapstyle';
 import { addTrafficLayer } from '@/lib/traffic';
 
@@ -109,10 +109,15 @@ export default function NavMap({ route, leg, legLength, position, turn, follow, 
     shown: null as NavPosition | null,
     zoom: 17.4,
     resumeAt: 0,
+    lastFrame: 0,
   });
   const followRef = useRef(follow);
   const insetsRef = useRef(insets);
   const totalRef = useRef(legLength ?? 0);
+  // Route-index voor de voorspelde positie langs de weg.
+  const legIdx = useMemo<RouteIndex | null>(() => (leg && leg.length > 1 ? buildRouteIndex(leg) : null), [leg]);
+  const idxRef = useRef(legIdx);
+  idxRef.current = legIdx;
   const lastFrac = useRef(-1);
   const approachRef = useRef(approachM);
   approachRef.current = approachM;
@@ -277,9 +282,9 @@ export default function NavMap({ route, leg, legLength, position, turn, follow, 
     a.from = a.shown ?? position;
     // Nieuwe rit (along springt terug): grijs deel niet terug laten animeren.
     if (position.along !== undefined && a.from.along !== undefined && position.along < a.from.along - 50) a.from = { ...a.from, along: position.along };
+    if (a.shown && position.along !== undefined && a.shown.along !== undefined && position.along < a.shown.along - 50) a.shown = { ...a.shown, along: position.along };
     a.to = position;
     a.start = now;
-    // Iets langer dan de tijd tussen metingen, zodat de pijl nooit stilvalt.
     a.dur = Math.min(2000, Math.max(250, gap * 1.1));
     if (!a.shown) a.shown = position;
   }, [position]);
@@ -307,15 +312,42 @@ export default function NavMap({ route, leg, legLength, position, turn, follow, 
       const a = anim.current;
       if (!m || !a.shown) return;
       const now = performance.now();
-      const k = Math.min(1, (now - a.start) / a.dur);
+      // Voorspellen waar je NU bent (zoals Google/Apple): laatste meting + snelheid × verstreken tijd
+      // + GPS-vertraging (±0,6 s). Op de route langs de weg, anders rechtdoor in je rijrichting.
+      const LATENCY = 0.6;
+      const dtFix = Math.min(2.5, (now - a.start) / 1000 + LATENCY);
+      const v = a.to.speed ?? 0;
+      const idx = idxRef.current;
+      let target: NavPosition = a.to;
+      if (v > 1 && a.to.along !== undefined && idx && idx.total > 0) {
+        const along = Math.min(idx.total, a.to.along + Math.min(45, v * dtFix));
+        const [lat, lng] = pointAlong(idx, along);
+        const [lat2, lng2] = pointAlong(idx, Math.min(idx.total, along + 8));
+        const brg = along < idx.total - 1 ? bearingDeg({ lat, lng }, { lat: lat2, lng: lng2 }) : a.to.bearing;
+        target = { lat, lng, bearing: brg, along, speed: v };
+      } else if (v > 1) {
+        const d = Math.min(45, v * dtFix);
+        const r = (a.to.bearing * Math.PI) / 180;
+        target = { ...a.to, lat: a.to.lat + (d * Math.cos(r)) / 111_320, lng: a.to.lng + (d * Math.sin(r)) / (111_320 * Math.cos((a.to.lat * Math.PI) / 180)) };
+      }
+      const prevShown = a.shown;
+      // Niet terugdeinzen als een nieuwe meting net achter de voorspelling ligt.
+      if (target.along !== undefined && prevShown.along !== undefined && target.along < prevShown.along && prevShown.along - target.along < 15 && v > 1) target = { ...prevShown, bearing: target.bearing };
+      // Vloeiend naar het doel (tijdconstante ±0,2 s): geen schokken, maar ook geen achterstand.
+      const dtFrame = Math.min(0.1, (now - (a.lastFrame || now)) / 1000);
+      a.lastFrame = now;
+      const k = 1 - Math.exp(-dtFrame / 0.2);
       const lerp = (x: number, y: number) => x + (y - x) * k;
-      const s: NavPosition = {
-        lat: lerp(a.from.lat, a.to.lat),
-        lng: lerp(a.from.lng, a.to.lng),
-        bearing: a.from.bearing + relativeAngle(a.to.bearing, a.from.bearing) * k,
-        along: a.to.along !== undefined ? lerp(a.from.along ?? a.to.along, a.to.along) : undefined,
-        speed: a.to.speed,
-      };
+      const jump = Math.abs(prevShown.lat - target.lat) + Math.abs(prevShown.lng - target.lng) > 0.002; // >±150 m: direct
+      const s: NavPosition = jump
+        ? target
+        : {
+            lat: lerp(prevShown.lat, target.lat),
+            lng: lerp(prevShown.lng, target.lng),
+            bearing: prevShown.bearing + relativeAngle(target.bearing, prevShown.bearing) * Math.min(1, k * 0.8),
+            along: target.along !== undefined ? lerp(prevShown.along ?? target.along, target.along) : undefined,
+            speed: target.speed,
+          };
       a.shown = s;
       // Laatste stuk naar het adres: inzoomen zodat je de huizen ziet.
       const ap = approachRef.current;
